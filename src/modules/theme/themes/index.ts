@@ -5,8 +5,10 @@ import { claude } from "./claude";
 import { dracula } from "./dracula";
 import { everforest } from "./everforest";
 import { gruvbox } from "./gruvbox";
+import { hacker } from "./hacker";
 import { kanagawa } from "./kanagawa";
 import { kanagawaDragon } from "./kanagawa-dragon";
+import { monochrome } from "./monochrome";
 import { nord } from "./nord";
 import { rosePine } from "./rose-pine";
 import { sage } from "./sage";
@@ -33,6 +35,8 @@ const BUILTIN: Theme[] = [
   tide,
   sage,
   caffeine,
+  hacker,
+  monochrome,
 ];
 
 const BY_ID = new Map<string, Theme>(BUILTIN.map((t) => [t.id, t]));

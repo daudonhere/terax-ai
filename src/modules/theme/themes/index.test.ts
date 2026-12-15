@@ -37,3 +37,17 @@ describe("builtin theme registry", () => {
     expect(getDefaultTheme()).toBe(listBuiltinThemes()[0]);
   });
 });
+
+describe("hacker and monochrome presets", () => {
+  it.each(["hacker", "monochrome"])(
+    "%s is registered with a dark palette and a 16-color terminal",
+    (id) => {
+      const theme = getBuiltinTheme(id);
+      expect(theme).toBeDefined();
+      const dark = theme?.variants.dark;
+      expect(dark?.colors?.background).toBeTruthy();
+      expect(dark?.colors?.foreground).toBeTruthy();
+      expect(dark?.terminal?.ansi).toHaveLength(16);
+    },
+  );
+});
