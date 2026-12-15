@@ -33,17 +33,15 @@ const ICONS: Record<AgentIconId, typeof CodeIcon> = {
 };
 
 export function AgentSwitcher({ isMiniWindow }: { isMiniWindow?: boolean }) {
-  // Subscribe to customAgents + activeId so the trigger updates live.
-  const customAgents = useAgentsStore((s) => s.customAgents);
+  // Subscribe to agents + activeId so the trigger updates live.
+  const list = useAgentsStore((s) => s.agents);
   const activeId = useAgentsStore((s) => s.activeId);
   const setActiveId = useAgentsStore((s) => s.setActiveId);
 
-  const list = useAgentsStore.getState().all();
-  void customAgents; // keeps the store subscription alive
-
-  const active = list.find((a) => a.id === activeId) ?? list[0];
   const builtIn = list.filter((a) => a.builtIn);
   const custom = list.filter((a) => !a.builtIn);
+  const active = list.find((a) => a.id === activeId) ?? list[0];
+  if (!active) return null;
   const ActiveIcon = ICONS[active.icon] ?? SparklesIcon;
 
   return (

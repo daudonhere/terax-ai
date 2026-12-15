@@ -8,6 +8,35 @@ export type AgentIconId =
   | "designer"
   | "spark";
 
+export type AgentSkill = {
+  id: string;
+  name: string;
+  description: string;
+};
+
+export type AgentProfileField = {
+  id: string;
+  key: string;
+  value: string;
+};
+
+export type McpTransport = "stdio" | "sse";
+
+export type AgentMcpServer = {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  /** Executable for `stdio` transport. */
+  command: string;
+  /** Space-separated arguments for `stdio` transport. */
+  args: string;
+  /** Endpoint for `sse` transport. */
+  url: string;
+  /** `KEY=VALUE` lines, one per line. */
+  env: string;
+  enabled: boolean;
+};
+
 export type Agent = {
   id: string;
   name: string;
@@ -15,6 +44,16 @@ export type Agent = {
   instructions: string;
   icon: AgentIconId;
   builtIn: boolean;
+  /** Identity, voice and tone. */
+  persona?: string;
+  /** Core values / guiding principles. */
+  soul?: string;
+  /** Responsibilities / what this agent is for. */
+  jobdesk?: string;
+  skills?: AgentSkill[];
+  profile?: AgentProfileField[];
+  /** Per-agent MCP server configuration (stored now, connected later). */
+  mcpServers?: AgentMcpServer[];
 };
 
 export const BUILTIN_AGENTS: readonly Agent[] = [
@@ -80,30 +119,74 @@ export const BUILTIN_AGENTS: readonly Agent[] = [
 ] as const;
 
 const STORE_PATH = "terax-ai-agents.json";
-const KEY_CUSTOM = "customAgents";
+const KEY_AGENTS = "agents";
+/** Legacy key that held only user-created agents (pre-editable-builtins). */
+const KEY_LEGACY_CUSTOM = "customAgents";
 const KEY_ACTIVE = "activeAgentId";
+
+const BUILTIN_IDS = new Set(BUILTIN_AGENTS.map((a) => a.id));
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
 
+/** Fill fields that older stored agents (or built-ins) may not have. */
+export function normalizeAgent(agent: Agent): Agent {
+  return {
+    ...agent,
+    persona: agent.persona ?? "",
+    soul: agent.soul ?? "",
+    jobdesk: agent.jobdesk ?? "",
+    skills: Array.isArray(agent.skills) ? agent.skills : [],
+    profile: Array.isArray(agent.profile) ? agent.profile : [],
+    mcpServers: Array.isArray(agent.mcpServers) ? agent.mcpServers : [],
+  };
+}
+
+/** Seed the editable list once: built-in definitions plus any agents the user
+ *  created before this migration. After seeding, built-ins are full members
+ *  and can be edited or deleted like any other agent. */
+export function materializeAgents(legacy: readonly Agent[]): Agent[] {
+  const byId = new Map(legacy.map((a) => [a.id, a]));
+  const builtins = BUILTIN_AGENTS.map((b) =>
+    normalizeAgent(byId.get(b.id) ?? b),
+  );
+  const customs = legacy
+    .filter((a) => !BUILTIN_IDS.has(a.id))
+    .map(normalizeAgent);
+  return [...builtins, ...customs];
+}
+
 export type LoadedAgents = {
-  custom: Agent[];
+  agents: Agent[];
   activeId: string;
 };
 
 export async function loadAgents(): Promise<LoadedAgents> {
-  // One IPC roundtrip via entries() instead of two sequential get()s.
+  // One IPC roundtrip via entries() instead of sequential get()s.
   const entries = await store.entries();
-  let custom: Agent[] | undefined;
+  let agents: Agent[] | undefined;
+  let legacy: Agent[] | undefined;
   let activeId: string | undefined;
   for (const [k, v] of entries) {
-    if (k === KEY_CUSTOM) custom = v as Agent[];
+    if (k === KEY_AGENTS) agents = v as Agent[];
+    else if (k === KEY_LEGACY_CUSTOM) legacy = v as Agent[];
     else if (k === KEY_ACTIVE) activeId = v as string;
   }
-  return { custom: custom ?? [], activeId: activeId ?? BUILTIN_AGENTS[0].id };
+  let resolved: Agent[];
+  if (Array.isArray(agents)) {
+    resolved = agents.map(normalizeAgent);
+  } else {
+    resolved = materializeAgents(legacy ?? []);
+    await store.set(KEY_AGENTS, resolved);
+    await store.save();
+  }
+  const fallback = resolved[0]?.id ?? "";
+  const active =
+    activeId && resolved.some((a) => a.id === activeId) ? activeId : fallback;
+  return { agents: resolved, activeId: active };
 }
 
-export async function saveCustomAgents(custom: Agent[]): Promise<void> {
-  await store.set(KEY_CUSTOM, custom);
+export async function saveAgents(agents: Agent[]): Promise<void> {
+  await store.set(KEY_AGENTS, agents);
   await store.save();
 }
 
@@ -116,10 +199,47 @@ export function newAgentId(): string {
   return `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+export function newChildId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID().slice(0, 8);
+  }
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Compose an agent's system-prompt block from its persona fields. MCP server
+ * config is intentionally excluded: it is infrastructure, not persona, and is
+ * not connected yet.
+ */
+export function composeAgentPrompt(agent: Agent): string {
+  const parts: string[] = [];
+  const persona = agent.persona?.trim();
+  if (persona) parts.push(`## PERSONA\n${persona}`);
+  const soul = agent.soul?.trim();
+  if (soul) parts.push(`## SOUL (core values)\n${soul}`);
+  const jobdesk = agent.jobdesk?.trim();
+  if (jobdesk) parts.push(`## RESPONSIBILITIES\n${jobdesk}`);
+  const skills = (agent.skills ?? [])
+    .filter((s) => s.name.trim())
+    .map((s) =>
+      s.description.trim()
+        ? `- ${s.name.trim()}: ${s.description.trim()}`
+        : `- ${s.name.trim()}`,
+    );
+  if (skills.length > 0) parts.push(`## SKILLS\n${skills.join("\n")}`);
+  const profile = (agent.profile ?? [])
+    .filter((p) => p.key.trim())
+    .map((p) => `- ${p.key.trim()}: ${p.value.trim()}`);
+  if (profile.length > 0) parts.push(`## PROFILE\n${profile.join("\n")}`);
+  const instructions = agent.instructions?.trim();
+  if (instructions) parts.push(instructions);
+  return parts.join("\n\n");
+}
+
 export function findAgent(
   agents: readonly Agent[],
   id: string | null | undefined,
 ): Agent {
   if (!id) return BUILTIN_AGENTS[0];
-  return agents.find((a) => a.id === id) ?? BUILTIN_AGENTS[0];
+  return agents.find((a) => a.id === id) ?? agents[0] ?? BUILTIN_AGENTS[0];
 }

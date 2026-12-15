@@ -1,11 +1,11 @@
 import { emit, listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import {
-  BUILTIN_AGENTS,
   loadAgents,
+  materializeAgents,
   newAgentId,
   saveActiveAgentId,
-  saveCustomAgents,
+  saveAgents,
   type Agent,
 } from "../lib/agents";
 
@@ -13,14 +13,15 @@ const CHANGED_EVENT = "terax://ai-agents-changed";
 
 type AgentsState = {
   hydrated: boolean;
-  customAgents: Agent[];
+  /** Full editable list (built-ins are materialized here and editable). */
+  agents: Agent[];
   activeId: string;
-  /** All agents, builtin first. */
-  all: () => Agent[];
   hydrate: () => Promise<void>;
   setActiveId: (id: string) => void;
   upsert: (agent: Agent) => void;
   remove: (id: string) => void;
+  /** Replace the list with the built-in definitions. */
+  resetToDefaults: () => void;
 };
 
 let initialized = false;
@@ -31,18 +32,17 @@ function broadcast(): void {
 
 export const useAgentsStore = create<AgentsState>((set, get) => ({
   hydrated: false,
-  customAgents: [],
-  activeId: BUILTIN_AGENTS[0].id,
-  all: () => [...BUILTIN_AGENTS, ...get().customAgents],
+  agents: [],
+  activeId: "",
   hydrate: async () => {
     if (initialized) return;
     initialized = true;
-    const { custom, activeId } = await loadAgents();
-    set({ customAgents: custom, activeId, hydrated: true });
+    const { agents, activeId } = await loadAgents();
+    set({ agents, activeId, hydrated: true });
 
     void listen(CHANGED_EVENT, async () => {
       const fresh = await loadAgents();
-      set({ customAgents: fresh.custom, activeId: fresh.activeId });
+      set({ agents: fresh.agents, activeId: fresh.activeId });
     });
   },
   setActiveId: (id) => {
@@ -50,24 +50,34 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
     void saveActiveAgentId(id).then(broadcast);
   },
   upsert: (agent) => {
-    if (agent.builtIn) return;
-    const list = get().customAgents;
+    const list = get().agents;
     const idx = list.findIndex((a) => a.id === agent.id);
     const next =
-      idx === -1 ? [...list, agent] : list.map((a) => (a.id === agent.id ? agent : a));
-    set({ customAgents: next });
-    void saveCustomAgents(next).then(broadcast);
+      idx === -1
+        ? [...list, agent]
+        : list.map((a) => (a.id === agent.id ? agent : a));
+    set({ agents: next });
+    void saveAgents(next).then(broadcast);
   },
   remove: (id) => {
-    const list = get().customAgents.filter((a) => a.id !== id);
-    set({ customAgents: list });
-    let active = get().activeId;
-    if (active === id) {
-      active = BUILTIN_AGENTS[0].id;
-      set({ activeId: active });
-      void saveActiveAgentId(active);
+    const list = get().agents.filter((a) => a.id !== id);
+    // Keep at least one agent so the picker and prompt always resolve one.
+    if (list.length === 0) return;
+    set({ agents: list });
+    const active = get().activeId;
+    if (active === id || !list.some((a) => a.id === active)) {
+      const next = list[0].id;
+      set({ activeId: next });
+      void saveActiveAgentId(next);
     }
-    void saveCustomAgents(list).then(broadcast);
+    void saveAgents(list).then(broadcast);
+  },
+  resetToDefaults: () => {
+    const agents = materializeAgents([]);
+    const activeId = agents[0]?.id ?? "";
+    set({ agents, activeId });
+    if (activeId) void saveActiveAgentId(activeId);
+    void saveAgents(agents).then(broadcast);
   },
 }));
 

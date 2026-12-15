@@ -5,7 +5,7 @@ import {
 } from "ai";
 import { getModel, providerNeedsKey, type ModelId } from "../config";
 import { usePreferencesStore } from "@/modules/settings/preferences";
-import { BUILTIN_AGENTS } from "../lib/agents";
+import { composeAgentPrompt } from "../lib/agents";
 import { useAgentsStore } from "./agentsStore";
 import { usePlanStore } from "./planStore";
 import { createContextAwareTransport } from "../lib/transport";
@@ -44,10 +44,9 @@ function makeChat(sessionId: string): Chat<UIMessage> {
     getCustomInstructions: () =>
       usePreferencesStore.getState().customInstructions,
     getAgentPersona: () => {
-      const { activeId, customAgents } = useAgentsStore.getState();
-      const all = [...BUILTIN_AGENTS, ...customAgents];
-      const a = all.find((x) => x.id === activeId) ?? BUILTIN_AGENTS[0];
-      return { name: a.name, instructions: a.instructions };
+      const { activeId, agents } = useAgentsStore.getState();
+      const a = agents.find((x) => x.id === activeId) ?? agents[0];
+      return a ? { name: a.name, instructions: composeAgentPrompt(a) } : null;
     },
     getLive: () => {
       const live = useChatStore.getState().live;
