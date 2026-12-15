@@ -25,6 +25,9 @@ pub enum Profile {
     Stream,
     /// Local-model reachability probe: short timeout, no redirects.
     Ping,
+    /// Model listing (`/models`): a cold provider can be slow, so allow a
+    /// generous timeout, but never follow redirects.
+    List,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -206,6 +209,9 @@ fn build_client(key: &ClientKey) -> Result<reqwest::Client, String> {
             .http2_initial_connection_window_size(2 * 1024 * 1024),
         Profile::Ping => builder
             .timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none()),
+        Profile::List => builder
+            .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none()),
     };
     builder.build().map_err(|e| e.to_string())

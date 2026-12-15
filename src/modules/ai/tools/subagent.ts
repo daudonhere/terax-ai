@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { usePreferencesStore } from "@/modules/settings/preferences";
 import { runSubagent } from "../agents/runSubagent";
 import { SUBAGENTS, type SubagentType } from "../agents/registry";
 import { useChatStore } from "../store/chatStore";
@@ -29,15 +30,30 @@ Auto-executes (no approval) — subagents are read-only by design.`,
           .describe("Short label shown in the chat UI for the spawn card."),
       }),
       execute: async ({ type, prompt, description }) => {
-        const { apiKeys, selectedModelId, patchAgentMeta } =
+        const { apiKeys, selectedModelId, customEndpointKeys, patchAgentMeta } =
           useChatStore.getState();
+        const prefs = usePreferencesStore.getState();
+        const agentModelId = prefs.agentModelId || selectedModelId;
         try {
           const r = await runSubagent({
             type,
             prompt,
             keys: apiKeys,
-            modelId: selectedModelId,
+            modelId: agentModelId,
             toolContext: ctx,
+            local: {
+              lmstudioBaseURL: prefs.lmstudioBaseURL,
+              lmstudioModelId: prefs.lmstudioModelId,
+              mlxBaseURL: prefs.mlxBaseURL,
+              mlxModelId: prefs.mlxModelId,
+              ollamaBaseURL: prefs.ollamaBaseURL,
+              ollamaModelId: prefs.ollamaModelId,
+              openaiCompatibleBaseURL: prefs.openaiCompatibleBaseURL,
+              openaiCompatibleModelId: prefs.openaiCompatibleModelId,
+              openrouterModelId: prefs.openrouterModelId,
+              customEndpoints: prefs.customEndpoints,
+              customEndpointKeys,
+            },
             onStep: (label) => patchAgentMeta({ step: label }),
           });
           return {

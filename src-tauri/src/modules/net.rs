@@ -166,6 +166,46 @@ pub async fn lm_ping(base_url: String) -> Result<u16, String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn lm_list_models(
+    base_url: String,
+    api_key: Option<String>,
+    headers: Option<HashMap<String, String>>,
+) -> Result<String, String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("empty base url".into());
+    }
+    let probe = format!("{trimmed}/models");
+    let parsed = validate_url(&probe, true)?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "missing host".to_string())?
+        .to_string();
+    let safe_ips = classify_and_collect_safe_ips(&host, true).await?;
+
+    let client = client_for(Profile::List, &host, &safe_ips, true)?;
+    let mut req = client.get(parsed).headers(sanitize_headers(headers)?);
+    if let Some(key) = api_key {
+        let key = key.trim();
+        if !key.is_empty() {
+            let header_val = format!("Bearer {key}");
+            req = req.header(
+                reqwest::header::AUTHORIZATION,
+                reqwest::header::HeaderValue::from_str(&header_val)
+                    .map_err(|e| format!("invalid api key header: {e}"))?,
+            );
+        }
+    }
+    let res = req.send().await.map_err(|e| e.to_string())?;
+    let status = res.status();
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("HTTP {}: {}", status.as_u16(), body.chars().take(200).collect::<String>()));
+    }
+    Ok(body)
+}
+
 // AI HTTP proxy — bypasses webview CORS / Mixed-Content / PNA so local-network
 // model servers (LM Studio, Ollama, vLLM) work in the production bundle.
 

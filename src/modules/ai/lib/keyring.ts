@@ -92,6 +92,35 @@ function compatKeyringAccount(endpointId: string): string {
   return `compat-${endpointId}-api-key`;
 }
 
+const STT_CUSTOM_KEYRING_ACCOUNT = "stt-custom-api-key";
+
+/** API key for the custom OpenAI-compatible speech-to-text provider. */
+export async function getSttCustomKey(): Promise<string | null> {
+  try {
+    const v = await invoke<string | null>("secrets_get", {
+      service: KEYRING_SERVICE,
+      account: STT_CUSTOM_KEYRING_ACCOUNT,
+    });
+    return v && v.length > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setSttCustomKey(key: string): Promise<void> {
+  const trimmed = key.trim();
+  if (!trimmed) throw new Error("API key is empty");
+  await invoke("secrets_set", {
+    service: KEYRING_SERVICE,
+    account: STT_CUSTOM_KEYRING_ACCOUNT,
+    password: trimmed,
+  });
+}
+
+export async function clearSttCustomKey(): Promise<void> {
+  await deleteKey(STT_CUSTOM_KEYRING_ACCOUNT);
+}
+
 export async function getCustomEndpointKey(
   endpointId: string,
 ): Promise<string | null> {

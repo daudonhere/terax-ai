@@ -4,6 +4,7 @@ import {
   DEFAULT_AUTOCOMPLETE_MODEL,
   DEFAULT_MODEL_ID,
   DEFAULT_STT_PROVIDER,
+  isCompatModelId,
   isKnownModelId,
   LMSTUDIO_DEFAULT_BASE_URL,
   MLX_DEFAULT_BASE_URL,
@@ -11,6 +12,8 @@ import {
   migrateLegacyCompatEndpoint,
   OLLAMA_DEFAULT_BASE_URL,
   OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
+  STT_CUSTOM_DEFAULT_BASE_URL,
+  STT_CUSTOM_DEFAULT_MODEL,
   type SttProvider,
   WHISPERCPP_DEFAULT_BASE_URL,
 } from "@/modules/ai/config";
@@ -136,6 +139,8 @@ export type Preferences = {
   backgroundBlur: number;
   windowVibrancy: boolean;
   defaultModelId: ModelId;
+  /** Model used by spawned subagents; independent from the chat model. */
+  agentModelId: string;
   editorTheme: EditorThemePref;
   editorFontSize: number;
   customInstructions: string;
@@ -155,10 +160,14 @@ export type Preferences = {
   openaiCompatibleModelId: string;
   openaiCompatibleContextLimit: number;
   customEndpoints: CustomEndpoint[];
+  /** Live model ids fetched from each provider's `/models`, by provider id. */
+  providerModels: Record<string, string[]>;
   openrouterModelId: string;
   sttProvider: SttProvider;
   groqSttModel: string;
   whispercppBaseURL: string;
+  sttCustomBaseURL: string;
+  sttCustomModel: string;
   favoriteModelIds: string[];
   recentModelIds: string[];
   vimMode: boolean;
@@ -231,6 +240,7 @@ const KEY_BG_OPACITY = "backgroundOpacity";
 const KEY_BG_BLUR = "backgroundBlur";
 const KEY_WINDOW_VIBRANCY = "windowVibrancy";
 const KEY_DEFAULT_MODEL = "defaultModelId";
+const KEY_AGENT_MODEL = "agentModelId";
 const KEY_EDITOR_THEME = "editorTheme";
 const KEY_EDITOR_FONT_SIZE = "editorFontSize";
 const KEY_CUSTOM_INSTRUCTIONS = "customInstructions";
@@ -252,10 +262,13 @@ const KEY_OPENAI_COMPAT_BASE_URL = "openaiCompatibleBaseURL";
 const KEY_OPENAI_COMPAT_MODEL_ID = "openaiCompatibleModelId";
 const KEY_OPENAI_COMPAT_CONTEXT_LIMIT = "openaiCompatibleContextLimit";
 const KEY_CUSTOM_ENDPOINTS = "customEndpoints";
+const KEY_PROVIDER_MODELS = "providerModels";
 const KEY_OPENROUTER_MODEL_ID = "openrouterModelId";
 const KEY_STT_PROVIDER = "sttProvider";
 const KEY_GROQ_STT_MODEL = "groqSttModel";
 const KEY_WHISPERCPP_BASE_URL = "whispercppBaseURL";
+const KEY_STT_CUSTOM_BASE_URL = "sttCustomBaseURL";
+const KEY_STT_CUSTOM_MODEL = "sttCustomModel";
 const KEY_FAVORITE_MODELS = "favoriteModelIds";
 const KEY_RECENT_MODELS = "recentModelIds";
 const KEY_VIM_MODE = "vimMode";
@@ -327,6 +340,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   backgroundOpacity: 0.5,
   backgroundBlur: 0,
   defaultModelId: DEFAULT_MODEL_ID,
+  agentModelId: DEFAULT_MODEL_ID,
   editorTheme: EDITOR_THEME_AUTO,
   editorFontSize: EDITOR_FONT_SIZE_DEFAULT,
   customInstructions: "",
@@ -350,10 +364,13 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openaiCompatibleModelId: "",
   openaiCompatibleContextLimit: 128_000,
   customEndpoints: [],
+  providerModels: {},
   openrouterModelId: "",
   sttProvider: DEFAULT_STT_PROVIDER,
   groqSttModel: "whisper-large-v3-turbo",
   whispercppBaseURL: WHISPERCPP_DEFAULT_BASE_URL,
+  sttCustomBaseURL: STT_CUSTOM_DEFAULT_BASE_URL,
+  sttCustomModel: STT_CUSTOM_DEFAULT_MODEL,
   favoriteModelIds: [],
   recentModelIds: [],
   vimMode: false,
@@ -427,9 +444,15 @@ export async function loadPreferences(): Promise<Preferences> {
     ),
     defaultModelId: ((): ModelId => {
       const stored = get<string>(KEY_DEFAULT_MODEL);
-      return stored && isKnownModelId(stored)
-        ? stored
+      return stored && (isKnownModelId(stored) || isCompatModelId(stored))
+        ? (stored as ModelId)
         : DEFAULT_PREFERENCES.defaultModelId;
+    })(),
+    agentModelId: ((): string => {
+      const stored = get<string>(KEY_AGENT_MODEL);
+      return stored && (isKnownModelId(stored) || isCompatModelId(stored))
+        ? stored
+        : DEFAULT_PREFERENCES.agentModelId;
     })(),
     editorTheme: ((): EditorThemePref => {
       const stored = get<string>(KEY_EDITOR_THEME);
@@ -502,6 +525,21 @@ export async function loadPreferences(): Promise<Preferences> {
         crypto.randomUUID().slice(0, 8),
       );
     })(),
+    providerModels: (() => {
+      const stored = get<Record<string, string[]>>(KEY_PROVIDER_MODELS);
+      if (!stored || typeof stored !== "object") {
+        return DEFAULT_PREFERENCES.providerModels;
+      }
+      const out: Record<string, string[]> = {};
+      for (const [key, value] of Object.entries(stored)) {
+        if (Array.isArray(value)) {
+          out[key] = value.filter(
+            (id): id is string => typeof id === "string" && id.length > 0,
+          );
+        }
+      }
+      return out;
+    })(),
     openrouterModelId:
       get<string>(KEY_OPENROUTER_MODEL_ID) ??
       DEFAULT_PREFERENCES.openrouterModelId,
@@ -512,12 +550,17 @@ export async function loadPreferences(): Promise<Preferences> {
     whispercppBaseURL:
       get<string>(KEY_WHISPERCPP_BASE_URL) ??
       DEFAULT_PREFERENCES.whispercppBaseURL,
+    sttCustomBaseURL:
+      get<string>(KEY_STT_CUSTOM_BASE_URL) ??
+      DEFAULT_PREFERENCES.sttCustomBaseURL,
+    sttCustomModel:
+      get<string>(KEY_STT_CUSTOM_MODEL) ?? DEFAULT_PREFERENCES.sttCustomModel,
     favoriteModelIds: (
       get<string[]>(KEY_FAVORITE_MODELS) ?? DEFAULT_PREFERENCES.favoriteModelIds
-    ).filter(isKnownModelId),
+    ).filter((id) => isKnownModelId(id) || isCompatModelId(id)),
     recentModelIds: (
       get<string[]>(KEY_RECENT_MODELS) ?? DEFAULT_PREFERENCES.recentModelIds
-    ).filter(isKnownModelId),
+    ).filter((id) => isKnownModelId(id) || isCompatModelId(id)),
     vimMode: get<boolean>(KEY_VIM_MODE) ?? DEFAULT_PREFERENCES.vimMode,
     editorWordWrap:
       get<boolean>(KEY_EDITOR_WORD_WRAP) ?? DEFAULT_PREFERENCES.editorWordWrap,
@@ -532,7 +575,9 @@ export async function loadPreferences(): Promise<Preferences> {
     explorerGitDecorations:
       get<boolean>(KEY_EXPLORER_GIT_DECORATIONS) ??
       DEFAULT_PREFERENCES.explorerGitDecorations,
-    terminalRenderer: coerceTerminalRenderer(get<string>(KEY_TERMINAL_RENDERER)),
+    terminalRenderer: coerceTerminalRenderer(
+      get<string>(KEY_TERMINAL_RENDERER),
+    ),
     terminalScreenReader: get<boolean>(KEY_TERMINAL_SCREEN_READER) === true,
     terminalCursorBlink:
       get<boolean>(KEY_TERMINAL_CURSOR_BLINK) ??
@@ -677,6 +722,10 @@ export async function setDefaultModel(value: ModelId): Promise<void> {
   await writePref(KEY_DEFAULT_MODEL, value);
 }
 
+export async function setAgentModel(value: string): Promise<void> {
+  await writePref(KEY_AGENT_MODEL, value);
+}
+
 export async function setEditorTheme(value: EditorThemePref): Promise<void> {
   await writePref(KEY_EDITOR_THEME, value);
 }
@@ -776,6 +825,12 @@ export async function setCustomEndpoints(
   await writePref(KEY_CUSTOM_ENDPOINTS, value);
 }
 
+export async function setProviderModels(
+  value: Record<string, string[]>,
+): Promise<void> {
+  await writePref(KEY_PROVIDER_MODELS, value);
+}
+
 export async function setOpenrouterModelId(value: string): Promise<void> {
   await writePref(KEY_OPENROUTER_MODEL_ID, value);
 }
@@ -790,6 +845,14 @@ export async function setGroqSttModel(value: string): Promise<void> {
 
 export async function setWhispercppBaseURL(value: string): Promise<void> {
   await writePref(KEY_WHISPERCPP_BASE_URL, value.trim());
+}
+
+export async function setSttCustomBaseURL(value: string): Promise<void> {
+  await writePref(KEY_STT_CUSTOM_BASE_URL, value.trim());
+}
+
+export async function setSttCustomModel(value: string): Promise<void> {
+  await writePref(KEY_STT_CUSTOM_MODEL, value.trim());
 }
 
 export async function setFavoriteModelIds(value: string[]): Promise<void> {
@@ -864,7 +927,9 @@ const TERMINAL_FONT_WEIGHT_VALUES = new Set(["normal", "500", "600", "bold"]);
 /** Renderer for new terminals: WebGPU with WebGL fallback, WebGPU, or WebGL. */
 export type TerminalRendererSetting = "auto" | "webgpu" | "webgl";
 
-export function coerceTerminalRenderer(value: unknown): TerminalRendererSetting {
+export function coerceTerminalRenderer(
+  value: unknown,
+): TerminalRendererSetting {
   return value === "webgl" || value === "webgpu" ? value : "auto";
 }
 
@@ -1017,6 +1082,7 @@ export async function onPreferencesChange(
     [KEY_BG_BLUR]: "backgroundBlur",
     [KEY_WINDOW_VIBRANCY]: "windowVibrancy",
     [KEY_DEFAULT_MODEL]: "defaultModelId",
+    [KEY_AGENT_MODEL]: "agentModelId",
     [KEY_EDITOR_THEME]: "editorTheme",
     [KEY_EDITOR_FONT_SIZE]: "editorFontSize",
     [KEY_CUSTOM_INSTRUCTIONS]: "customInstructions",
@@ -1036,10 +1102,13 @@ export async function onPreferencesChange(
     [KEY_OPENAI_COMPAT_MODEL_ID]: "openaiCompatibleModelId",
     [KEY_OPENAI_COMPAT_CONTEXT_LIMIT]: "openaiCompatibleContextLimit",
     [KEY_CUSTOM_ENDPOINTS]: "customEndpoints",
+    [KEY_PROVIDER_MODELS]: "providerModels",
     [KEY_OPENROUTER_MODEL_ID]: "openrouterModelId",
     [KEY_STT_PROVIDER]: "sttProvider",
     [KEY_GROQ_STT_MODEL]: "groqSttModel",
     [KEY_WHISPERCPP_BASE_URL]: "whispercppBaseURL",
+    [KEY_STT_CUSTOM_BASE_URL]: "sttCustomBaseURL",
+    [KEY_STT_CUSTOM_MODEL]: "sttCustomModel",
     [KEY_FAVORITE_MODELS]: "favoriteModelIds",
     [KEY_RECENT_MODELS]: "recentModelIds",
     [KEY_VIM_MODE]: "vimMode",

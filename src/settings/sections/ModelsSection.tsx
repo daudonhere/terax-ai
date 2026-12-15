@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import {
   type CustomEndpoint,
@@ -23,14 +24,17 @@ import {
   DEFAULT_MODEL_ID,
   getAutocompleteEligibleModels,
   getCompatModelInfo,
-  getModel,
   getProvider,
+  getProviderModelInfo,
   isCompatModelId,
+  listCompatModelsForEndpoints,
   MODELS,
   type ModelId,
+  type ModelInfo,
   PROVIDERS,
   type ProviderId,
   type ProviderInfo,
+  providerCatalogModels,
   providerNeedsKey,
   STT_PROVIDER_LABELS,
   type SttProvider,
@@ -40,12 +44,19 @@ import {
   type CustomEndpointKeys,
   clearCustomEndpointKey,
   clearKey,
+  clearSttCustomKey,
   getAllCustomEndpointKeys,
   getAllKeys,
+  getSttCustomKey,
   setCustomEndpointKey,
   setKey,
+  setSttCustomKey,
 } from "@/modules/ai/lib/keyring";
 import { useChatStore } from "@/modules/ai/store/chatStore";
+import {
+  fetchEndpointModelIds,
+  useProviderModels,
+} from "@/modules/ai/lib/modelCatalog";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   type AutocompleteTrigger,
@@ -56,6 +67,7 @@ import {
   setAutocompleteTrigger,
   setCustomEndpoints,
   setDefaultModel,
+  setAgentModel,
   setFavoriteModelIds,
   setGroqSttModel,
   setLmstudioBaseURL,
@@ -70,6 +82,8 @@ import {
   setOpenrouterModelId,
   setRecentModelIds,
   setSttProvider,
+  setSttCustomBaseURL,
+  setSttCustomModel,
   setWhispercppBaseURL,
 } from "@/modules/settings/store";
 import { getBindingTokens, SHORTCUTS } from "@/modules/shortcuts/shortcuts";
@@ -174,6 +188,7 @@ export function ModelsSection() {
     (s) => s.openaiCompatibleContextLimit,
   );
   const openrouterModelId = usePreferencesStore((s) => s.openrouterModelId);
+  const agentModel = usePreferencesStore((s) => s.agentModelId);
   const customEndpoints = usePreferencesStore((s) => s.customEndpoints);
 
   useEffect(() => {
@@ -183,6 +198,38 @@ export function ModelsSection() {
   useEffect(() => {
     void getAllCustomEndpointKeys(customEndpoints).then(setEpKeys);
   }, [customEndpoints]);
+
+  useEffect(() => {
+    const endpoints = customEndpoints.filter((e) => e.baseURL.trim());
+    if (endpoints.length === 0) return;
+    void (async () => {
+      const keysMap = await getAllCustomEndpointKeys(customEndpoints);
+      await Promise.allSettled(
+        endpoints.map(async (ep) => {
+          try {
+            const ids = await fetchEndpointModelIds(
+              ep.baseURL,
+              keysMap[ep.id] ?? null,
+            );
+            if (ids.length === 0) return;
+            const current = usePreferencesStore.getState().customEndpoints;
+            await setCustomEndpoints(
+              current.map((e) =>
+                e.id === ep.id ? { ...e, cachedModels: ids } : e,
+              ),
+            );
+          } catch {
+            // endpoint offline or rejects unauthenticated listing
+          }
+        }),
+      );
+    })();
+  }, [customEndpoints.map((e) => `${e.id}|${e.baseURL}`).join(",")]);
+
+  const providerKeys = PROVIDERS.filter(
+    (p) => p.id !== "openai-compatible" && !!keys?.[p.id],
+  ).map((p) => ({ id: p.id, apiKey: keys?.[p.id] ?? null }));
+  const { listed: providerModels } = useProviderModels(providerKeys, true);
 
   const onSaveKey = async (provider: ProviderId, value: string) => {
     await setKey(provider, value);
@@ -382,9 +429,11 @@ export function ModelsSection() {
 
       <DefaultsBlock
         defaultModel={defaultModel}
+        agentModel={agentModel}
         configuredIds={configuredIds}
         keys={keys}
         customEndpoints={customEndpoints}
+        providerModels={providerModels}
       />
 
       <VoiceBlock />
@@ -566,57 +615,140 @@ function ProviderMenuItem({
 
 function DefaultsBlock({
   defaultModel,
+  agentModel,
   configuredIds,
   keys,
   customEndpoints,
+  providerModels,
 }: {
   defaultModel: ModelId;
+  agentModel: string;
   configuredIds: Set<ProviderId>;
   keys: KeysMap;
   customEndpoints: readonly CustomEndpoint[];
+  providerModels: Record<string, string[]>;
 }) {
+  const groups = useCatalogGroups(
+    configuredIds,
+    customEndpoints,
+    providerModels,
+  );
+  const hasAny = groups.length > 0;
+
   return (
     <div className="flex flex-col gap-3">
       <Label>Defaults</Label>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
         <FieldRow label="Chat model">
-          <DefaultModelPicker
-            defaultModel={defaultModel}
-            configuredIds={configuredIds}
+          <CatalogModelPicker
+            value={defaultModel}
+            groups={groups}
+            disabled={!hasAny}
+            onSelect={(id) => void setDefaultModel(id as ModelId)}
+          />
+        </FieldRow>
+        <FieldRow label="Agent model">
+          <CatalogModelPicker
+            value={agentModel}
+            groups={groups}
+            disabled={!hasAny}
+            onSelect={(id) => void setAgentModel(id)}
           />
         </FieldRow>
         <AutocompleteRow
           keys={keys}
           configuredIds={configuredIds}
           customEndpoints={customEndpoints}
+          providerModels={providerModels}
         />
       </div>
+      <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+        Chat drives the assistant, the agent model is used by subagents it
+        spawns, and autocomplete is separate — each can use a different provider
+        and model.
+      </p>
     </div>
   );
 }
 
-function DefaultModelPicker({
-  defaultModel,
-  configuredIds,
-}: {
-  defaultModel: ModelId;
-  configuredIds: Set<ProviderId>;
-}) {
-  const m = getModel(defaultModel);
-  const hasAny = configuredIds.size > 0;
+type CatalogGroup = {
+  key: string;
+  provider: ProviderId;
+  label: string;
+  models: ModelInfo[];
+};
 
+/** Configured providers (with any live-listed models) plus every named
+ *  OpenAI-compatible endpoint, grouped for a picker. */
+function useCatalogGroups(
+  configuredIds: Set<ProviderId>,
+  customEndpoints: readonly CustomEndpoint[],
+  providerModels: Record<string, string[]>,
+): CatalogGroup[] {
+  return useMemo(() => {
+    const groups: CatalogGroup[] = [];
+    for (const p of PROVIDERS) {
+      if (p.id === "openai-compatible") continue;
+      if (!configuredIds.has(p.id)) continue;
+      const models = providerCatalogModels(p.id, providerModels[p.id] ?? []);
+      if (models.length > 0) {
+        groups.push({ key: p.id, provider: p.id, label: p.label, models });
+      }
+    }
+    const compat = listCompatModelsForEndpoints(customEndpoints);
+    if (compat.length > 0) {
+      groups.push({
+        key: "compat",
+        provider: "openai-compatible",
+        label: "OpenAI Compatible",
+        models: compat,
+      });
+    }
+    return groups;
+  }, [configuredIds, customEndpoints, providerModels]);
+}
+
+function resolvePickerLabel(value: string, groups: CatalogGroup[]): ModelInfo {
+  const inCatalog = MODELS.find((m) => m.id === value);
+  if (inCatalog) return inCatalog;
+  for (const group of groups) {
+    const hit = group.models.find((m) => m.id === value);
+    if (hit) return hit;
+  }
+  return {
+    id: value,
+    provider: "openai-compatible",
+    label: value || "Select a model",
+    hint: "Unavailable",
+    description: value,
+    capabilities: { intelligence: 3, speed: 3, cost: 3 },
+  };
+}
+
+function CatalogModelPicker({
+  value,
+  groups,
+  disabled,
+  onSelect,
+}: {
+  value: string;
+  groups: CatalogGroup[];
+  disabled: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const current = resolvePickerLabel(value, groups);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          disabled={!hasAny}
+          disabled={disabled}
           className="h-8 flex-1 justify-between gap-2 px-2.5 text-[11.5px]"
         >
           <span className="flex items-center gap-2 truncate">
-            <ProviderIcon provider={m.provider} size={13} />
-            <span className="truncate">{m.label}</span>
-            <span className="text-muted-foreground">· {m.hint}</span>
+            <ProviderIcon provider={current.provider} size={13} />
+            <span className="truncate">{current.label}</span>
+            <span className="text-muted-foreground">· {current.hint}</span>
           </span>
           <HugeiconsIcon
             icon={ArrowDown01Icon}
@@ -631,39 +763,33 @@ function DefaultModelPicker({
         side="bottom"
         sideOffset={6}
         collisionPadding={12}
-        className="min-w-70 p-1"
+        className="min-w-70 max-h-[min(60vh,20rem)] overflow-y-auto p-1"
       >
-        <div className="max-h-72 overflow-y-auto overscroll-contain pr-1">
-          {PROVIDERS.filter((p) => configuredIds.has(p.id)).map((p) => {
-            const models = MODELS.filter((x) => x.provider === p.id);
-            if (models.length === 0) return null;
-            return (
-              <div key={p.id} className="px-1 pt-1.5 first:pt-1">
-                <div className="mb-0.5 flex items-center gap-1.5 px-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-                  <ProviderIcon provider={p.id} size={11} />
-                  <span>{p.label}</span>
-                </div>
-                {models.map((mod) => (
-                  <DropdownMenuItem
-                    key={mod.id}
-                    onSelect={() => void setDefaultModel(mod.id as ModelId)}
-                    className={cn(
-                      "flex items-start gap-2 text-[12px]",
-                      mod.id === defaultModel && "bg-accent/50",
-                    )}
-                  >
-                    <span className="flex flex-1 flex-col">
-                      <span>{mod.label}</span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {mod.description}
-                      </span>
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-              </div>
-            );
-          })}
-        </div>
+        {groups.map((group) => (
+          <div key={group.key} className="px-1 pt-1.5 first:pt-1">
+            <div className="mb-0.5 flex items-center gap-1.5 px-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+              <ProviderIcon provider={group.provider} size={11} />
+              <span>{group.label}</span>
+            </div>
+            {group.models.map((mod) => (
+              <DropdownMenuItem
+                key={mod.id}
+                onSelect={() => onSelect(mod.id)}
+                className={cn(
+                  "flex items-start gap-2 text-[12px]",
+                  mod.id === value && "bg-accent/50",
+                )}
+              >
+                <span className="flex flex-1 flex-col">
+                  <span>{mod.label}</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {mod.description}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </div>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -673,10 +799,12 @@ function AutocompleteRow({
   keys,
   configuredIds,
   customEndpoints,
+  providerModels,
 }: {
   keys: KeysMap;
   configuredIds: Set<ProviderId>;
   customEndpoints: readonly CustomEndpoint[];
+  providerModels: Record<string, string[]>;
 }) {
   const enabled = usePreferencesStore((s) => s.autocompleteEnabled);
   const trigger = usePreferencesStore((s) => s.autocompleteTrigger);
@@ -691,18 +819,28 @@ function AutocompleteRow({
     return getBindingTokens(bindings[0]).join("");
   }, [userShortcuts]);
 
-  // One selectable model per fully-configured OpenAI-compatible endpoint.
+  // Every model the configured OpenAI-compatible endpoints expose.
   const compatItems = useMemo(
-    () =>
-      customEndpoints
-        .filter((e) => e.baseURL.trim() && e.modelId.trim())
-        .map((e) =>
-          getCompatModelInfo(compatModelIdForEndpoint(e.id), customEndpoints),
-        ),
+    () => listCompatModelsForEndpoints(customEndpoints),
     [customEndpoints],
   );
 
-  // Fast cloud tiers + configured local providers + named compat endpoints.
+  // Models listed live from configured cloud providers, beyond the registry.
+  const cloudItems = useMemo(() => {
+    const out: ModelInfo[] = [];
+    for (const p of PROVIDERS) {
+      if (p.id === "openai-compatible" || !configuredIds.has(p.id)) continue;
+      const listed = providerModels[p.id];
+      if (!listed?.length) continue;
+      for (const id of listed) {
+        if (MODELS.some((m) => m.id === id)) continue;
+        out.push(getProviderModelInfo(p.id, id));
+      }
+    }
+    return out;
+  }, [providerModels, configuredIds]);
+
+  // Fast cloud tiers + configured local providers + live lists + endpoints.
   const items = useMemo(() => {
     const local = PROVIDERS.filter(
       (p) =>
@@ -713,22 +851,24 @@ function AutocompleteRow({
       const m = MODELS.find((x) => x.provider === p.id);
       return m ? [m] : [];
     });
-    return [...eligible, ...local, ...compatItems];
-  }, [eligible, configuredIds, compatItems]);
+    return [...eligible, ...local, ...cloudItems, ...compatItems];
+  }, [eligible, configuredIds, cloudItems, compatItems]);
 
   const currentModel = useMemo(() => {
     if (provider === "openai-compatible" && isCompatModelId(modelId)) {
       return getCompatModelInfo(modelId, customEndpoints);
     }
+    const found =
+      items.find((m) => m.id === modelId && m.provider === provider) ??
+      items.find((m) => m.id === modelId) ??
+      MODELS.find((m) => m.provider === provider && m.id === modelId) ??
+      MODELS.find((m) => m.id === modelId);
+    if (found) return found;
     if (isLocalProvider(provider)) {
       return MODELS.find((m) => m.provider === provider) ?? eligible[0];
     }
-    return (
-      MODELS.find((m) => m.provider === provider && m.id === modelId) ??
-      MODELS.find((m) => m.id === modelId) ??
-      eligible[0]
-    );
-  }, [eligible, provider, modelId, customEndpoints]);
+    return eligible[0];
+  }, [eligible, provider, modelId, customEndpoints, items]);
 
   const setModel = (id: string, providerId: ProviderId) => {
     void setAutocompleteProvider(providerId);
@@ -783,7 +923,7 @@ function AutocompleteRow({
             <DropdownMenuContent
               align="start"
               collisionPadding={12}
-              className="max-h-72 min-w-70 overflow-y-auto"
+              className="max-h-56 min-w-70 overflow-y-auto"
             >
               {PROVIDERS.map((p) => {
                 const list = grouped.get(p.id);
@@ -1104,10 +1244,19 @@ function CustomEndpointCard({
   const [testStatus, setTestStatus] = useState<
     "idle" | "testing" | "ok" | "fail"
   >("idle");
+  const [modelOptions, setModelOptions] = useState<string[]>(
+    endpoint.cachedModels ?? [],
+  );
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
 
   useEffect(() => setNameDraft(endpoint.name), [endpoint.name]);
   useEffect(() => setUrlDraft(endpoint.baseURL), [endpoint.baseURL]);
   useEffect(() => setModelDraft(endpoint.modelId), [endpoint.modelId]);
+  useEffect(
+    () => setModelOptions(endpoint.cachedModels ?? []),
+    [endpoint.cachedModels],
+  );
   useEffect(
     () => setContextDraft(String(endpoint.contextLimit ?? "")),
     [endpoint.contextLimit],
@@ -1118,10 +1267,43 @@ function CustomEndpointCard({
   const test = async () => {
     setTestStatus("testing");
     try {
-      const status = await invoke<number>("lm_ping", { baseUrl: urlDraft });
+      const status = await invoke<number>("lm_ping", {
+        baseUrl: urlDraft.trim(),
+      });
       setTestStatus(status > 0 ? "ok" : "fail");
     } catch {
       setTestStatus("fail");
+    }
+  };
+
+  const fetchModels = async () => {
+    const url = urlDraft.trim();
+    if (!url) {
+      setModelsError("Set Base URL first.");
+      return;
+    }
+    setLoadingModels(true);
+    setModelsError(null);
+    try {
+      const key = (endpointKey ?? keyDraft).trim() || null;
+      const ids = await fetchEndpointModelIds(url, key);
+      if (ids.length === 0) {
+        setModelsError("No models found in response.");
+        setModelOptions([]);
+        void onUpdate({ cachedModels: [] });
+        return;
+      }
+      setModelOptions(ids);
+      void onUpdate({ cachedModels: ids });
+      if (!modelDraft.trim()) {
+        setModelDraft(ids[0]);
+        void onUpdate({ modelId: ids[0], cachedModels: ids });
+      }
+    } catch (e) {
+      setModelsError(typeof e === "string" ? e : String(e));
+      setModelOptions([]);
+    } finally {
+      setLoadingModels(false);
     }
   };
 
@@ -1219,18 +1401,60 @@ function CustomEndpointCard({
           </FieldRow>
 
           <FieldRow label="Model ID">
-            <Input
-              value={modelDraft}
-              onChange={(e) => setModelDraft(e.target.value)}
-              onBlur={() => {
-                const v = modelDraft.trim();
-                if (v !== endpoint.modelId) void onUpdate({ modelId: v });
-              }}
-              placeholder="gpt-4o, qwen3-max, glm-4.6, …"
-              spellCheck={false}
-              className="h-8 font-mono text-[11.5px]"
-            />
+            <div className="flex flex-1 gap-1.5">
+              {modelOptions.length > 0 ? (
+                <Select
+                  value={modelDraft || undefined}
+                  onValueChange={(v) => {
+                    setModelDraft(v);
+                    void onUpdate({ modelId: v });
+                  }}
+                >
+                  <SelectTrigger className="h-8 flex-1 font-mono text-[11.5px]">
+                    <SelectValue placeholder="Select model" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {modelOptions.map((id) => (
+                      <SelectItem
+                        key={id}
+                        value={id}
+                        className="font-mono text-[11.5px]"
+                      >
+                        {id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  value={modelDraft}
+                  onChange={(e) => setModelDraft(e.target.value)}
+                  onBlur={() => {
+                    const v = modelDraft.trim();
+                    if (v !== endpoint.modelId) void onUpdate({ modelId: v });
+                  }}
+                  placeholder="gpt-4o, qwen3-max, glm-4.6, …"
+                  spellCheck={false}
+                  className="h-8 flex-1 font-mono text-[11.5px]"
+                />
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void fetchModels()}
+                disabled={!urlDraft.trim() || loadingModels}
+                className="h-8 px-3 text-[11px]"
+                title="Load models from endpoint (/v1/models)"
+              >
+                {loadingModels ? <Spinner className="size-3" /> : "Load"}
+              </Button>
+            </div>
           </FieldRow>
+          {modelsError ? (
+            <p className="pl-19 text-[10.5px] text-destructive/80">
+              {modelsError}
+            </p>
+          ) : null}
 
           <FieldRow label="Context">
             <div className="flex flex-1 items-center gap-1.5">
@@ -1354,11 +1578,28 @@ function VoiceBlock() {
   const sttProvider = usePreferencesStore((s) => s.sttProvider);
   const groqSttModel = usePreferencesStore((s) => s.groqSttModel);
   const whispercppBaseURL = usePreferencesStore((s) => s.whispercppBaseURL);
+  const sttCustomBaseURL = usePreferencesStore((s) => s.sttCustomBaseURL);
+  const sttCustomModel = usePreferencesStore((s) => s.sttCustomModel);
   const [urlDraft, setUrlDraft] = useState(whispercppBaseURL);
   const [groqModelDraft, setGroqModelDraft] = useState(groqSttModel);
+  const [customUrlDraft, setCustomUrlDraft] = useState(sttCustomBaseURL);
+  const [customModelDraft, setCustomModelDraft] = useState(sttCustomModel);
+  const [customKey, setCustomKey] = useState<string | null>(null);
+  const [customKeyDraft, setCustomKeyDraft] = useState("");
 
   useEffect(() => setUrlDraft(whispercppBaseURL), [whispercppBaseURL]);
   useEffect(() => setGroqModelDraft(groqSttModel), [groqSttModel]);
+  useEffect(() => setCustomUrlDraft(sttCustomBaseURL), [sttCustomBaseURL]);
+  useEffect(() => setCustomModelDraft(sttCustomModel), [sttCustomModel]);
+  useEffect(() => {
+    let alive = true;
+    void getSttCustomKey().then((key) => {
+      if (alive) setCustomKey(key);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
@@ -1407,6 +1648,8 @@ function VoiceBlock() {
           "Uses your official Groq API key and Groq's Whisper endpoint for transcription."}
         {sttProvider === "whispercpp" &&
           "Connects to a local Whisper.cpp server for fully offline transcription."}
+        {sttProvider === "custom" &&
+          "Sends audio to any OpenAI-compatible /audio/transcriptions endpoint (Speaches, faster-whisper-server, a hosted Whisper API, …)."}
       </p>
 
       {sttProvider === "groq" && (
@@ -1441,6 +1684,86 @@ function VoiceBlock() {
               spellCheck={false}
               className="h-8 font-mono text-[11.5px]"
             />
+          </FieldRow>
+        </div>
+      )}
+
+      {sttProvider === "custom" && (
+        <div className="flex flex-col gap-2.5">
+          <FieldRow label="Base URL">
+            <Input
+              value={customUrlDraft}
+              onChange={(e) => setCustomUrlDraft(e.target.value)}
+              onBlur={() => {
+                const v = customUrlDraft.trim();
+                if (v !== sttCustomBaseURL) void setSttCustomBaseURL(v);
+              }}
+              placeholder="https://api.example.com/v1"
+              spellCheck={false}
+              className="h-8 font-mono text-[11.5px]"
+            />
+          </FieldRow>
+          <FieldRow label="Model">
+            <Input
+              value={customModelDraft}
+              onChange={(e) => setCustomModelDraft(e.target.value)}
+              onBlur={() => {
+                const v = customModelDraft.trim();
+                if (v !== sttCustomModel) void setSttCustomModel(v);
+              }}
+              placeholder="whisper-1"
+              spellCheck={false}
+              className="h-8 font-mono text-[11.5px]"
+            />
+          </FieldRow>
+          <FieldRow label="API key">
+            {customKey ? (
+              <div className="flex flex-1 items-center gap-1.5">
+                <code className="flex-1 truncate rounded bg-muted/40 px-2 py-1 font-mono text-[11px] text-muted-foreground">
+                  {`${customKey.slice(0, 4)}${"•".repeat(8)}${customKey.slice(-4)}`}
+                </code>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => {
+                    void clearSttCustomKey().then(() => setCustomKey(null));
+                  }}
+                  title="Remove key"
+                  className="size-7 text-muted-foreground hover:text-destructive"
+                >
+                  <HugeiconsIcon
+                    icon={Cancel01Icon}
+                    size={12}
+                    strokeWidth={1.75}
+                  />
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-1 gap-1.5">
+                <Input
+                  type="password"
+                  value={customKeyDraft}
+                  onChange={(e) => setCustomKeyDraft(e.target.value)}
+                  placeholder="Optional — leave empty for unauthenticated endpoints"
+                  spellCheck={false}
+                  className="h-8 flex-1 font-mono text-[11.5px]"
+                />
+                <Button
+                  size="sm"
+                  onClick={async () => {
+                    const v = customKeyDraft.trim();
+                    if (!v) return;
+                    await setSttCustomKey(v);
+                    setCustomKey(v);
+                    setCustomKeyDraft("");
+                  }}
+                  disabled={!customKeyDraft.trim()}
+                  className="h-8 px-3 text-[11px]"
+                >
+                  Save
+                </Button>
+              </div>
+            )}
           </FieldRow>
         </div>
       )}

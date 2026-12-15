@@ -109,7 +109,8 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     label: "MLX",
     keyringAccount: "",
     keyPrefix: null,
-    consoleUrl: "https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md",
+    consoleUrl:
+      "https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md",
   },
   {
     id: "ollama",
@@ -126,6 +127,7 @@ export type CustomEndpoint = {
   baseURL: string;
   modelId: string;
   contextLimit: number;
+  cachedModels?: string[];
 };
 
 const COMPAT_MODEL_PREFIX = "compat-";
@@ -139,9 +141,26 @@ export function isCompatModelId(modelId: string): boolean {
 }
 
 export function endpointIdFromCompatModel(modelId: string): string {
-  return isCompatModelId(modelId)
-    ? modelId.slice(COMPAT_MODEL_PREFIX.length)
-    : "";
+  if (!isCompatModelId(modelId)) return "";
+  const rest = modelId.slice(COMPAT_MODEL_PREFIX.length);
+  const sep = rest.indexOf("::");
+  if (sep >= 0) return rest.slice(0, sep);
+  return rest;
+}
+
+export function compatModelIdForEndpointModel(
+  endpointId: string,
+  modelId: string,
+): string {
+  return `${COMPAT_MODEL_PREFIX}${endpointId}::${modelId}`;
+}
+
+export function modelIdFromCompatModel(modelId: string): string | null {
+  if (!isCompatModelId(modelId)) return null;
+  const rest = modelId.slice(COMPAT_MODEL_PREFIX.length);
+  const sep = rest.indexOf("::");
+  if (sep < 0) return null;
+  return rest.slice(sep + 2);
 }
 
 /** One-shot migration of the legacy single OpenAI-compatible config into the
@@ -189,7 +208,7 @@ export type ModelInfo = {
 
 export const MODELS = [
   // ── OpenAI ────────────────────────────────────────────────────────────────
-  
+
   {
     id: "gpt-6-astra",
     provider: "openai",
@@ -487,11 +506,11 @@ export const MODELS = [
     provider: "google",
     label: "Gemma 4 26B",
     hint: "Balanced",
-    description: "A lighter Gemma model with fast responses mixed with raw intelligence.",
+    description:
+      "A lighter Gemma model with fast responses mixed with raw intelligence.",
     capabilities: { intelligence: 3, speed: 4, cost: 5 },
     tags: ["vision", "tools", "coding", "reasoning"],
   },
-  
 
   // ── xAI ───────────────────────────────────────────────────────────────────
   {
@@ -564,7 +583,7 @@ export const MODELS = [
   {
     id: "deepseek-flash",
     provider: "deepseek",
-    label: "DeepSeek V4.1 Flash",    // v4 routes to v4.1 temporarily. v4 is no longer accesible.
+    label: "DeepSeek V4.1 Flash", // v4 routes to v4.1 temporarily. v4 is no longer accesible.
     hint: "Fast",
     description: "Cheap and fast everyday tier.",
     capabilities: { intelligence: 4, speed: 5, cost: 5 },
@@ -738,16 +757,69 @@ export function getCompatModelInfo(
   const eid = endpointIdFromCompatModel(modelId);
   const ep = endpoints.find((e) => e.id === eid);
   const name = ep?.name || "Custom endpoint";
+  const midFromId = modelIdFromCompatModel(modelId);
+  const modelLabel = midFromId ?? ep?.modelId ?? name;
   return {
     id: modelId,
     provider: "openai-compatible",
-    label: ep?.modelId || name,
+    label: modelLabel,
     hint: name,
     description: ep
       ? `${name} — ${ep.baseURL}`
       : "Custom OpenAI-compatible endpoint",
     capabilities: { intelligence: 3, speed: 3, cost: 3 },
   };
+}
+
+export function listCompatModelsForEndpoints(
+  endpoints: readonly CustomEndpoint[],
+): ModelInfo[] {
+  const out: ModelInfo[] = [];
+  for (const ep of endpoints) {
+    if (!ep.baseURL.trim()) continue;
+    const cached = ep.cachedModels ?? [];
+    if (cached.length > 0) {
+      for (const mid of cached) {
+        out.push(
+          getCompatModelInfo(compatModelIdForEndpointModel(ep.id, mid), [ep]),
+        );
+      }
+    } else if (ep.modelId.trim()) {
+      out.push(getCompatModelInfo(compatModelIdForEndpoint(ep.id), [ep]));
+    }
+  }
+  return out;
+}
+
+/** Catalog entry for a model id that came from a provider's `/models` list but
+ *  is not in the curated `MODELS` registry. Labels/capabilities are neutral. */
+export function getProviderModelInfo(
+  provider: ProviderId,
+  modelId: string,
+): ModelInfo {
+  const label = getProvider(provider).label;
+  return {
+    id: modelId,
+    provider,
+    label: modelId,
+    hint: label,
+    description: `${label} · ${modelId}`,
+    capabilities: { intelligence: 3, speed: 3, cost: 3 },
+  };
+}
+
+/** Curated models for a provider followed by any extra ids listed live from
+ *  the provider's `/models` endpoint, de-duplicated with curated entries first. */
+export function providerCatalogModels(
+  provider: ProviderId,
+  listed: readonly string[],
+): ModelInfo[] {
+  const curated = MODELS.filter((m) => m.provider === provider);
+  const known = new Set<string>(curated.map((m) => m.id));
+  const extra = listed
+    .filter((id) => id.trim().length > 0 && !known.has(id))
+    .map((id) => getProviderModelInfo(provider, id));
+  return [...curated, ...extra];
 }
 
 export function resolveModel(
@@ -915,13 +987,13 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   "gemini-3.1-flash-lite": { input: 0.075, output: 0.3, cacheRead: 0.015 },
   "gemini-3.1-pro-preview": { input: 1.25, output: 10, cacheRead: 0.31 },
   "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075 },
-  "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.20 },
-  "gemini-4-argon": { input: 4, output: 20, cacheRead: 0.20 },
+  "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.2 },
+  "gemini-4-argon": { input: 4, output: 20, cacheRead: 0.2 },
   "gemini-3-flash-preview": { input: 0.3, output: 2.5, cacheRead: 0.075 },
   "gemini-2.5-pro": { input: 1.25, output: 10, cacheRead: 0.31 },
   "gemini-2.5-flash": { input: 0.3, output: 2.5, cacheRead: 0.075 },
-  "gemma-4-26b-a4b-it":{ input: 0, output: 0, cacheRead: 0 },
-  "gemma-4-31b-it":{ input: 0, output: 0, cacheRead: 0 },
+  "gemma-4-26b-a4b-it": { input: 0, output: 0, cacheRead: 0 },
+  "gemma-4-31b-it": { input: 0, output: 0, cacheRead: 0 },
   "grok-4.5": { input: 2, output: 6, cacheRead: 0.5 },
   "grok-4.20-reasoning": { input: 3, output: 15 },
   "grok-4.20-non-reasoning": { input: 1, output: 5 },
@@ -999,16 +1071,19 @@ export function getAutocompleteEligibleModels(): readonly ModelInfo[] {
   );
 }
 
-export type SttProvider = "openai" | "groq" | "whispercpp";
+export type SttProvider = "openai" | "groq" | "whispercpp" | "custom";
 
 export const STT_PROVIDER_LABELS: Record<SttProvider, string> = {
   openai: "OpenAI Whisper",
   groq: "Groq Whisper",
   whispercpp: "Whisper.cpp (local)",
+  custom: "Custom (OpenAI-compatible)",
 };
 
 export const DEFAULT_STT_PROVIDER: SttProvider = "openai";
 export const WHISPERCPP_DEFAULT_BASE_URL = "http://127.0.0.1:8080";
+export const STT_CUSTOM_DEFAULT_BASE_URL = "";
+export const STT_CUSTOM_DEFAULT_MODEL = "whisper-1";
 export const LMSTUDIO_DEFAULT_BASE_URL = "http://localhost:1234/v1";
 export const MLX_DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1";
 export const OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434/v1";

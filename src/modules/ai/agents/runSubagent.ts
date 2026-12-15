@@ -1,6 +1,8 @@
 import { generateText, stepCountIs } from "ai";
-import { getModel, type ModelId } from "../config";
-import { buildLanguageModel } from "../lib/agent";
+import {
+  buildConfiguredLanguageModel,
+  type LocalProviderConfig,
+} from "../lib/agent";
 import type { ProviderKeys } from "../lib/keyring";
 import type { ToolContext } from "../tools/context";
 import { buildFsTools } from "../tools/fs";
@@ -15,7 +17,8 @@ type Args = {
   keys: ProviderKeys;
   modelId: string;
   toolContext: ToolContext;
-  lmstudioBaseURL?: string;
+  /** Local/endpoint model config so custom agent models resolve too. */
+  local?: LocalProviderConfig;
   onStep?: (label: string) => void;
 };
 
@@ -31,7 +34,7 @@ export async function runSubagent({
   keys,
   modelId,
   toolContext,
-  lmstudioBaseURL,
+  local,
   onStep,
 }: Args): Promise<RunResult> {
   const def = SUBAGENTS[type];
@@ -46,12 +49,7 @@ export async function runSubagent({
     if (t in readOnly) tools[t] = readOnly[t];
   }
 
-  const model = await buildLanguageModel(
-    getModel(modelId as ModelId).provider,
-    keys,
-    getModel(modelId as ModelId).id,
-    { lmstudioBaseURL },
-  );
+  const model = await buildConfiguredLanguageModel(modelId, keys, local ?? {});
 
   const start = Date.now();
   const result = await generateText({

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useChatStore } from "../store/chatStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import { getSttCustomKey } from "../lib/keyring";
 import { transcribeAudio, type SttOptions } from "../lib/stt";
 import type { SttProvider } from "../config";
 
@@ -20,8 +21,8 @@ function pickMime(): string | undefined {
   return undefined;
 }
 
-function providerNeedsKey(provider: SttProvider): boolean {
-  return provider !== "whispercpp";
+function providerRequiresKey(provider: SttProvider): boolean {
+  return provider === "openai" || provider === "groq";
 }
 
 function getApiKeyForStt(
@@ -44,14 +45,31 @@ export function useWhisperRecording({
   const sttProvider = usePreferencesStore((s) => s.sttProvider);
   const groqSttModel = usePreferencesStore((s) => s.groqSttModel);
   const whispercppBaseURL = usePreferencesStore((s) => s.whispercppBaseURL);
+  const sttCustomBaseURL = usePreferencesStore((s) => s.sttCustomBaseURL);
+  const sttCustomModel = usePreferencesStore((s) => s.sttCustomModel);
+  const [sttCustomApiKey, setSttCustomApiKey] = useState<string | null>(null);
   const [state, setState] = useState<State>("idle");
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
 
-  const needsKey = providerNeedsKey(sttProvider);
+  useEffect(() => {
+    let alive = true;
+    void getSttCustomKey().then((key) => {
+      if (alive) setSttCustomApiKey(key);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const needsKey = providerRequiresKey(sttProvider);
   const providerKey = needsKey ? getApiKeyForStt(apiKeys, sttProvider) : null;
-  const hasKey = needsKey ? !!providerKey : true;
+  const hasKey = needsKey
+    ? !!providerKey
+    : sttProvider === "custom"
+      ? !!sttCustomBaseURL.trim()
+      : true;
 
   const supported =
     typeof navigator !== "undefined" &&
@@ -61,6 +79,9 @@ export function useWhisperRecording({
   const sttOptions: SttOptions = {
     groqSttModel,
     whispercppBaseURL,
+    sttCustomBaseURL,
+    sttCustomModel,
+    sttCustomApiKey,
   };
 
   const teardownStream = () => {
@@ -79,7 +100,10 @@ export function useWhisperRecording({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       const mimeType = pickMime();
-      const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const rec = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType } : undefined,
+      );
       chunksRef.current = [];
       rec.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
@@ -96,7 +120,12 @@ export function useWhisperRecording({
         }
         setState("transcribing");
         try {
-          const text = await transcribeAudio(blob, sttProvider, apiKeys, sttOptions);
+          const text = await transcribeAudio(
+            blob,
+            sttProvider,
+            apiKeys,
+            sttOptions,
+          );
           if (text.trim()) onResult(text.trim());
         } catch (e) {
           console.error("stt.transcribe", e);

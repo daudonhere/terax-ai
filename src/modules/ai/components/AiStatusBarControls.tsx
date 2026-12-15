@@ -41,15 +41,17 @@ import {
   Tick01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  compatModelIdForEndpoint,
+  endpointIdFromCompatModel,
   getCompatModelInfo,
   getModel,
   isCompatModelId,
+  listCompatModelsForEndpoints,
   MODELS,
-  providerNeedsKey,
   PROVIDERS,
+  providerCatalogModels,
+  providerNeedsKey,
   STT_PROVIDER_LABELS,
   type ModelCapabilities,
   type ModelId,
@@ -57,9 +59,12 @@ import {
   type ProviderId,
 } from "../config";
 import { ACCEPTED_FILES, useComposer } from "../lib/composer";
+import { getAllCustomEndpointKeys } from "../lib/keyring";
+import { fetchEndpointModelIds, useProviderModels } from "../lib/modelCatalog";
 import { toggleFavoriteModel } from "../lib/modelPrefs";
 import { useChatStore } from "../store/chatStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import { setCustomEndpoints } from "@/modules/settings/store";
 
 const PROVIDER_ICON = {
   openai: ChatGptIcon,
@@ -131,7 +136,9 @@ export function AiStatusBarControls() {
         <IconBtn
           title={
             !c.voice.hasKey
-              ? `Voice needs a ${STT_PROVIDER_LABELS[c.voice.sttProvider]} key`
+              ? c.voice.sttProvider === "custom"
+                ? "Configure the custom transcription endpoint in Settings → Models"
+                : `Voice needs a ${STT_PROVIDER_LABELS[c.voice.sttProvider]} key`
               : c.voice.recording
                 ? "Stop & transcribe"
                 : c.voice.transcribing
@@ -144,7 +151,7 @@ export function AiStatusBarControls() {
           disabled={c.isBusy || c.voice.transcribing || !c.voice.hasKey}
           className={cn(
             c.voice.recording &&
-            "bg-destructive/10 text-destructive hover:bg-destructive/15",
+              "bg-destructive/10 text-destructive hover:bg-destructive/15",
           )}
         >
           {c.voice.recording ? (
@@ -223,6 +230,8 @@ function ModelDropdown() {
   const [search, setSearch] = useState("");
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
+  const [open, setOpen] = useState(false);
+  const [loadingEndpoints, setLoadingEndpoints] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const currentProviderHasKey = isCompatModelId(selected)
     ? true
@@ -233,11 +242,75 @@ function ModelDropdown() {
   const hasKeyFor = (id: ProviderId) =>
     providerNeedsKey(id) ? !!apiKeys[id] : true;
 
-  const epModelInfos = useMemo(() => {
-    return customEndpoints.map((ep) =>
-      getCompatModelInfo(compatModelIdForEndpoint(ep.id), customEndpoints),
-    );
-  }, [customEndpoints]);
+  const providerRefs = useMemo(
+    () =>
+      PROVIDERS.filter(
+        (p) => p.id !== "openai-compatible" && !!apiKeys[p.id],
+      ).map((p) => ({ id: p.id, apiKey: apiKeys[p.id] as string })),
+    [apiKeys],
+  );
+  const { listed: providerModels, loading: loadingCloud } = useProviderModels(
+    providerRefs,
+    open,
+  );
+
+  const refreshEndpointModels = useCallback(async () => {
+    const eps = usePreferencesStore
+      .getState()
+      .customEndpoints.filter((ep) => ep.baseURL.trim());
+    if (eps.length === 0) return;
+    setLoadingEndpoints(true);
+    try {
+      const keys = await getAllCustomEndpointKeys(
+        usePreferencesStore.getState().customEndpoints,
+      );
+      await Promise.allSettled(
+        eps.map(async (ep) => {
+          try {
+            const ids = await fetchEndpointModelIds(
+              ep.baseURL,
+              keys[ep.id] ?? null,
+            );
+            if (ids.length === 0) return;
+            const latest = usePreferencesStore.getState().customEndpoints;
+            await setCustomEndpoints(
+              latest.map((e) =>
+                e.id === ep.id ? { ...e, cachedModels: ids } : e,
+              ),
+            );
+          } catch {
+            // endpoint offline; keep any cached list
+          }
+        }),
+      );
+    } finally {
+      setLoadingEndpoints(false);
+    }
+  }, []);
+
+  const epModelInfos = useMemo(
+    () => listCompatModelsForEndpoints(customEndpoints),
+    [customEndpoints],
+  );
+
+  const allModels = useMemo(() => {
+    const byId = new Map<string, ModelInfo>();
+    for (const m of MODELS) byId.set(m.id, m);
+    for (const p of PROVIDERS) {
+      if (p.id === "openai-compatible") continue;
+      const listed = providerModels[p.id];
+      if (!listed || listed.length === 0) continue;
+      for (const m of providerCatalogModels(p.id, listed)) {
+        if (!byId.has(m.id)) byId.set(m.id, m);
+      }
+    }
+    for (const m of epModelInfos) {
+      if (!byId.has(m.id)) byId.set(m.id, m);
+    }
+    return [...byId.values()];
+  }, [providerModels, epModelInfos]);
+
+  const loading = loadingCloud || loadingEndpoints;
 
   const sortedProviders = useMemo(() => {
     const configured: (typeof PROVIDERS)[number][] = [];
@@ -249,11 +322,6 @@ function ModelDropdown() {
     return { configured, unconfigured };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiKeys]);
-
-  const allModels = useMemo(
-    () => [...MODELS, ...epModelInfos],
-    [epModelInfos],
-  );
 
   const COMPAT_PROVIDER_ID = "__compat__";
 
@@ -288,7 +356,15 @@ function ModelDropdown() {
   }, [activeProvider, allModels, favoriteIds, recentIds, search, tab]);
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setTimeout(() => inputRef.current?.focus(), 0);
+          void refreshEndpointModels();
+        }
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
@@ -317,11 +393,9 @@ function ModelDropdown() {
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        align="end"
-        className="w-[28rem] p-0 overflow-hidden rounded-xl border border-border/70 shadow-xl"
-        onFocusCapture={(e) => {
-          if (e.target !== inputRef.current) inputRef.current?.focus();
-        }}
+        align="center"
+        side="top"
+        className="w-[28rem] max-w-[92vw] p-0 overflow-hidden rounded-xl border border-border/70 shadow-xl"
       >
         {/* Search */}
         <div className="flex items-center gap-2.5 border-b border-border/70 px-3 py-2.5">
@@ -365,7 +439,7 @@ function ModelDropdown() {
           />
         </div>
 
-        <div className="flex max-h-104 min-h-0">
+        <div className="flex max-h-[min(60vh,22rem)] min-h-0">
           {/* Provider sidebar — configured first, unconfigured muted, no dividers. */}
           <div className="flex w-11 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border/70 bg-muted/20 py-1.5">
             <ProviderPill
@@ -374,22 +448,21 @@ function ModelDropdown() {
               active={activeProvider === null}
               onClick={() => setActiveProvider(null)}
             />
-            {[...sortedProviders.configured, ...sortedProviders.unconfigured].map(
-              (p) => (
-                <ProviderPill
-                  key={p.id}
-                  icon={PROVIDER_ICON[p.id]}
-                  title={
-                    hasKeyFor(p.id)
-                      ? p.label
-                      : `${p.label} — not configured`
-                  }
-                  active={activeProvider === p.id}
-                  muted={!hasKeyFor(p.id)}
-                  onClick={() => setActiveProvider(p.id)}
-                />
-              ),
-            )}
+            {[
+              ...sortedProviders.configured,
+              ...sortedProviders.unconfigured,
+            ].map((p) => (
+              <ProviderPill
+                key={p.id}
+                icon={PROVIDER_ICON[p.id]}
+                title={
+                  hasKeyFor(p.id) ? p.label : `${p.label} — not configured`
+                }
+                active={activeProvider === p.id}
+                muted={!hasKeyFor(p.id)}
+                onClick={() => setActiveProvider(p.id)}
+              />
+            ))}
             {customEndpoints.length > 0 && (
               <ProviderPill
                 icon={PlugIcon}
@@ -406,8 +479,20 @@ function ModelDropdown() {
               <div className="flex items-center gap-1.5 px-3 pt-1 pb-1.5 text-[11px] font-medium tracking-tight text-muted-foreground/90">
                 <HugeiconsIcon icon={PlugIcon} size={13} strokeWidth={1.75} />
                 <span>OpenAI Compatible</span>
+                {loading ? (
+                  <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
+                    <Spinner className="size-3" />
+                    Loading…
+                  </span>
+                ) : null}
               </div>
             )}
+            {activeProvider !== COMPAT_PROVIDER_ID && loading ? (
+              <div className="flex items-center gap-1 px-3 pb-1 text-[10px] text-muted-foreground">
+                <Spinner className="size-3" />
+                Loading models…
+              </div>
+            ) : null}
             {activeProvider !== null &&
             activeProvider !== COMPAT_PROVIDER_ID ? (
               <ProviderHeader providerId={activeProvider as ProviderId} />
@@ -425,16 +510,61 @@ function ModelDropdown() {
                     ? "No recently-used models."
                     : "No models match."}
               </div>
+            ) : activeProvider === COMPAT_PROVIDER_ID ? (
+              (() => {
+                const compatInView = filtered.filter((m) =>
+                  isCompatModelId(m.id),
+                );
+                const groups = customEndpoints
+                  .map((ep) => {
+                    const items = compatInView.filter(
+                      (m) => endpointIdFromCompatModel(m.id) === ep.id,
+                    );
+                    if (items.length === 0) return null;
+                    return { ep, items };
+                  })
+                  .filter(
+                    (
+                      x,
+                    ): x is {
+                      ep: (typeof customEndpoints)[number];
+                      items: ModelInfo[];
+                    } => x !== null,
+                  );
+                if (groups.length === 0) {
+                  return (
+                    <div className="flex items-center justify-center px-4 py-10 text-xs text-muted-foreground/70">
+                      No OpenAI Compatible models match.
+                    </div>
+                  );
+                }
+                return groups.map(({ ep, items }) => (
+                  <div key={ep.id} className="px-1 pt-1 first:pt-0">
+                    <div className="mb-0.5 px-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                      {ep.name || ep.baseURL || "OpenAI Compatible"}
+                    </div>
+                    {items.map((m) => (
+                      <ModelRow
+                        key={m.id}
+                        model={m}
+                        selected={m.id === selected}
+                        hasKey
+                        favorite={favoriteIds.includes(m.id)}
+                        showProviderIcon={false}
+                        onPick={() => setSelected(m.id)}
+                        onToggleFavorite={() => void toggleFavoriteModel(m.id)}
+                      />
+                    ))}
+                  </div>
+                ));
+              })()
             ) : (
               filtered.map((m) => (
                 <ModelRow
                   key={m.id}
                   model={m}
                   selected={m.id === selected}
-                  hasKey={
-                    isCompatModelId(m.id) ||
-                    hasKeyFor(m.provider)
-                  }
+                  hasKey={isCompatModelId(m.id) || hasKeyFor(m.provider)}
                   favorite={favoriteIds.includes(m.id)}
                   showProviderIcon={activeProvider === null}
                   onPick={() => {
@@ -527,11 +657,7 @@ function ProviderHeader({ providerId }: { providerId: ProviderId }) {
   if (!p) return null;
   return (
     <div className="flex items-center gap-1.5 px-3 pt-1 pb-1.5 text-[11px] font-medium tracking-tight text-muted-foreground/90">
-      <HugeiconsIcon
-        icon={PROVIDER_ICON[p.id]}
-        size={13}
-        strokeWidth={1.75}
-      />
+      <HugeiconsIcon icon={PROVIDER_ICON[p.id]} size={13} strokeWidth={1.75} />
       <span>{p.label}</span>
     </div>
   );
@@ -646,11 +772,7 @@ function CapabilityBars({ caps }: { caps: ModelCapabilities }) {
     <div className="ml-auto flex items-center gap-1.5">
       <CapBar icon={BrainIcon} value={caps.intelligence} label="Intelligence" />
       <CapBar icon={FlashIcon} value={caps.speed} label="Speed" />
-      <CapBar
-        icon={CoinsDollarIcon}
-        value={caps.cost}
-        label="Affordability"
-      />
+      <CapBar icon={CoinsDollarIcon} value={caps.cost} label="Affordability" />
     </div>
   );
 }
@@ -665,10 +787,7 @@ function CapBar({
   label: string;
 }) {
   return (
-    <span
-      className="flex items-center gap-0.5"
-      title={`${label}: ${value}/5`}
-    >
+    <span className="flex items-center gap-0.5" title={`${label}: ${value}/5`}>
       <HugeiconsIcon
         icon={icon}
         size={10}
