@@ -149,7 +149,7 @@ export const SearchInline = forwardRef<SearchInlineHandle, Props>(
               ref={setInputRef}
               value={q}
               placeholder={placeholder}
-              className="h-7 w-full bg-muted/80 pr-7 pl-7 text-[13px]! placeholder:text-muted-foreground/70 focus-visible:ring-0"
+              className="h-7 w-full border-border bg-muted/80 pr-7 pl-7 text-[13px]! placeholder:text-muted-foreground/70 hover:border-border/80 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
               onChange={(e) => {
                 const next = e.target.value;
                 setQ(next);
