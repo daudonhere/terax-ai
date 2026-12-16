@@ -6,9 +6,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspaceFiles } from "../hooks/useWorkspaceFiles";
 import { useComposer } from "../lib/composer";
 import { SLASH_COMMANDS } from "../lib/slashCommands";
+import { usePlanStore } from "../store/planStore";
 import { useChatStore } from "../store/chatStore";
 import { useSnippetsStore } from "../store/snippetsStore";
-import { AgentSwitcher } from "./AgentSwitcher";
 import { FilePickerContent } from "./FilePicker";
 import { SnippetPickerContent, type PickerItem } from "./SnippetPicker";
 
@@ -96,13 +96,14 @@ export function AiComposerInput() {
   const filteredItems = useMemo<PickerItem[]>(() => {
     if (!trigger) return [];
     const q = trigger.query;
-    const cmdItems: PickerItem[] = Object.values(SLASH_COMMANDS)
-      .filter(
-        (c) => !q || c.name.includes(q) || c.label.toLowerCase().includes(q),
-      )
-      .map((command) => ({ kind: "command", command }));
-    if (trigger.char === "/") return cmdItems;
-    const snipItems: PickerItem[] = snippets
+    if (trigger.char === "/") {
+      return Object.values(SLASH_COMMANDS)
+        .filter(
+          (c) => !q || c.name.includes(q) || c.label.toLowerCase().includes(q),
+        )
+        .map((command) => ({ kind: "command" as const, command }));
+    }
+    return snippets
       .filter(
         (s) =>
           !q ||
@@ -110,8 +111,7 @@ export function AiComposerInput() {
           s.name.toLowerCase().includes(q) ||
           s.description.toLowerCase().includes(q),
       )
-      .map((snippet) => ({ kind: "snippet", snippet }));
-    return [...cmdItems, ...snipItems];
+      .map((snippet) => ({ kind: "snippet" as const, snippet }));
   }, [trigger, snippets]);
 
   const FILE_PICKER_CAP = 30;
@@ -214,6 +214,12 @@ export function AiComposerInput() {
               onClick={updateTrigger}
               onSelect={updateTrigger}
               onKeyDown={(e) => {
+                // Shift+Tab switches the agent mode (Build ⇄ Plan).
+                if (e.key === "Tab" && e.shiftKey) {
+                  e.preventDefault();
+                  usePlanStore.getState().toggle();
+                  return;
+                }
                 if (pickerOpen) {
                   const items = fileTrigger ? filteredFiles : filteredItems;
                   if (e.key === "ArrowDown") {
@@ -253,7 +259,7 @@ export function AiComposerInput() {
                   c.submit();
                 }
               }}
-              placeholder="Ask Terax anything   -   # for snippets and commands, @ for files"
+              placeholder="Ask Terax anything   -   / for commands, # for snippets, @ for files"
               rows={1}
               style={{ height: c.inputResize.height }}
               className={cn(
@@ -261,7 +267,6 @@ export function AiComposerInput() {
                 "placeholder:text-muted-foreground/60",
               )}
             />
-            <AgentSwitcher />
           </div>
         </PopoverAnchor>
         {fileTrigger ? (

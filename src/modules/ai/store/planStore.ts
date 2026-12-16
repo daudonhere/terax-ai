@@ -16,10 +16,14 @@ export type QueuedEdit = {
   description?: string;
 };
 
+export type AgentMode = "build" | "plan";
+
 type PlanState = {
   active: boolean;
   queue: QueuedEdit[];
   toggle: () => void;
+  /** Explicit mode set; Build is the default (active === false). */
+  setMode: (mode: AgentMode) => void;
   enable: () => void;
   disable: () => void;
   enqueue: (q: QueuedEdit) => void;
@@ -39,6 +43,11 @@ export const usePlanStore = create<PlanState>((set, get) => ({
   queue: [],
   toggle: () =>
     set((s) => ({ active: !s.active, queue: s.active ? [] : s.queue })),
+  setMode: (mode) =>
+    set((s) => ({
+      active: mode === "plan",
+      queue: mode === "plan" ? s.queue : [],
+    })),
   enable: () => set({ active: true }),
   disable: () => set({ active: false, queue: [] }),
   enqueue: (q) => set((s) => ({ queue: [...s.queue, q] })),

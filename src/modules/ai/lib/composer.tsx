@@ -223,19 +223,15 @@ export function AiComposerProvider({ children }: ProviderProps) {
     )
       return;
 
-    // Slash-command interception. `/plan` toggles plan mode; `/init` rewrites
-    // the prompt to the TERAX.md scan template before sending.
+    // A leading "/" runs a slash command; picking one from the "/" picker adds
+    // it as a chip and is invoked the same way. "#" is snippets-only.
     let effectiveText = trimmed;
     let commandMarker: string | null = null;
     let commandSource = trimmed;
-    if (
-      pickedCommands.length > 0 &&
-      !trimmed.startsWith("/") &&
-      !trimmed.startsWith("#")
-    ) {
-      commandSource = `#${pickedCommands[0].name} ${trimmed}`.trim();
+    if (pickedCommands.length > 0 && !trimmed.startsWith("/")) {
+      commandSource = `/${pickedCommands[0].name} ${trimmed}`.trim();
     }
-    if (commandSource.startsWith("/") || commandSource.startsWith("#")) {
+    if (commandSource.startsWith("/")) {
       const outcome = tryRunSlashCommand(commandSource);
       if (outcome.kind === "handled") {
         setValue("");

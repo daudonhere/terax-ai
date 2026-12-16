@@ -1,4 +1,4 @@
-import { CheckListIcon, SparklesIcon } from "@hugeicons/core-free-icons";
+import { SparklesIcon } from "@hugeicons/core-free-icons";
 import { usePlanStore } from "../store/planStore";
 
 /**
@@ -37,12 +37,6 @@ export const SLASH_COMMANDS: Record<string, SlashCommandMeta> = {
     label: "Initialize workspace",
     icon: SparklesIcon,
   },
-  plan: {
-    name: "plan",
-    invocation: "/plan",
-    label: "Plan mode",
-    icon: CheckListIcon,
-  },
 };
 
 export const TERAX_CMD_RE =
@@ -50,25 +44,18 @@ export const TERAX_CMD_RE =
 
 export function tryRunSlashCommand(input: string): SlashOutcome {
   const trimmed = input.trim();
-  const lead = trimmed[0];
-  if (lead !== "/" && lead !== "#") return { kind: "none" };
-  const [head, ...rest] = trimmed.slice(1).split(/\s+/);
-  if (lead === "#" && !SLASH_COMMANDS[head]) return { kind: "none" };
-  const tail = rest.join(" ").trim();
+  // Commands are only reachable through "/"; "#" is snippets-only.
+  if (trimmed[0] !== "/") return { kind: "none" };
+  const head = trimmed.slice(1).split(/\s+/)[0];
 
   switch (head) {
     case "plan": {
-      const store = usePlanStore.getState();
-      if (tail === "off" || tail === "exit") {
-        store.disable();
-        return { kind: "handled", toast: "Plan mode off" };
-      }
-      store.toggle();
-      const nowActive = usePlanStore.getState().active;
-      return {
-        kind: "handled",
-        toast: nowActive ? "Plan mode on" : "Plan mode off",
-      };
+      usePlanStore.getState().setMode("plan");
+      return { kind: "handled", toast: "Plan mode" };
+    }
+    case "build": {
+      usePlanStore.getState().setMode("build");
+      return { kind: "handled", toast: "Build mode" };
     }
     case "init": {
       return {

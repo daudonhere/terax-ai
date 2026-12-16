@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { AiInputBarConnect } from "@/modules/ai";
 import { Chip } from "@/modules/ai/components/Chip";
 import { ChipsRow } from "@/modules/ai/components/ChipsRow";
+import { AgentSwitcher } from "@/modules/ai/components/AgentSwitcher";
 import { useComposer } from "@/modules/ai/lib/composer";
 import { useBlockController } from "@/modules/terminal/lib/blockController";
 import { focusLeafInput } from "@/modules/terminal/lib/terminalSessionApi";
@@ -144,6 +145,7 @@ export function WorkspaceInputBar({
             }}
             commands={c.pickedCommands}
             onRemoveCommand={(name) => c.removeCommand(name)}
+            trailing={effectiveMode === "ai" ? <AgentSwitcher /> : null}
           />
 
           <div className="flex items-end gap-2.5">

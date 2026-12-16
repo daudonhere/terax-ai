@@ -3,12 +3,14 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { useChatStore } from "@/modules/ai";
 import { AgentStatusPill } from "@/modules/ai/components/AgentStatusPill";
 import {
   AiOpenButton,
   AiStatusBarControls,
 } from "@/modules/ai/components/AiStatusBarControls";
+import { usePlanStore } from "@/modules/ai/store/planStore";
 import { LspStatusPill } from "@/modules/lsp";
 import type { WorkspaceEnv } from "@/modules/workspace";
 import { IncognitoIcon } from "@hugeicons/core-free-icons";
@@ -76,7 +78,30 @@ export function StatusBar({
         ) : (
           <AiOpenButton onOpen={onOpenAi} />
         )}
+        <AgentModeIndicator />
       </div>
     </footer>
+  );
+}
+
+function AgentModeIndicator() {
+  const plan = usePlanStore((s) => s.active);
+  return (
+    <span
+      title={
+        plan
+          ? "Plan mode — Shift+Tab to switch to Build"
+          : "Build mode — Shift+Tab to switch to Plan"
+      }
+      className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground"
+    >
+      <span
+        className={cn(
+          "size-1.5 rounded-full",
+          plan ? "bg-orange-500" : "bg-emerald-500",
+        )}
+      />
+      {plan ? "Plan" : "Build"}
+    </span>
   );
 }
