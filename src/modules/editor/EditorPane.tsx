@@ -60,6 +60,7 @@ import { useEditorThemeExt } from "./lib/useEditorThemeExt";
 import { initVimGlobals, vimHandlersExtension } from "./lib/vim";
 import { mediaPreviewKind } from "./lib/mediaPreview";
 import { MediaPreview } from "./MediaPreview";
+import { EditorMinimap, type EditorMinimapHandle } from "./EditorMinimap";
 
 initVimGlobals();
 
@@ -131,6 +132,11 @@ export const EditorPane = memo(
     const adoptDiskTextRef = useRef(adoptDiskText);
     adoptDiskTextRef.current = adoptDiskText;
     const cmRef = useRef<ReactCodeMirrorRef>(null);
+    const minimapRef = useRef<EditorMinimapHandle>(null);
+    const [view, setView] = useState<EditorView | null>(null);
+    const handleCreateEditor = useCallback((editorView: EditorView) => {
+      setView(editorView);
+    }, []);
     const themeExt = useEditorThemeExt();
     const vimMode = usePreferencesStore((s) => s.vimMode);
     const wordWrapColumn = usePreferencesStore((s) =>
@@ -398,6 +404,15 @@ export const EditorPane = memo(
           },
           { key: "Ctrl-g", run: gotoLine },
         ]),
+        EditorView.updateListener.of((update) => {
+          if (
+            update.docChanged ||
+            update.viewportChanged ||
+            update.geometryChanged
+          ) {
+            minimapRef.current?.refresh({ docChanged: update.docChanged });
+          }
+        }),
       ],
       [],
     );
@@ -645,27 +660,31 @@ export const EditorPane = memo(
     }
 
     return (
-      <div className="flex h-full min-h-0 flex-col zoom-exempt">
-        <CodeMirror
-          ref={cmRef}
-          value={doc.content}
-          onChange={onChange}
-          theme={themeExt}
-          extensions={extensions}
-          height="100%"
-          className="terax-code-editor flex-1 min-h-0 overflow-hidden"
-          basicSetup={{
-            lineNumbers: true,
-            highlightActiveLineGutter: true,
-            foldGutter: true,
-            bracketMatching: true,
-            closeBrackets: true,
-            autocompletion: true,
-            highlightActiveLine: true,
-            highlightSelectionMatches: true,
-            searchKeymap: true,
-          }}
-        />
+      <div className="flex h-full min-h-0 flex-row zoom-exempt">
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+          <CodeMirror
+            ref={cmRef}
+            value={doc.content}
+            onChange={onChange}
+            onCreateEditor={handleCreateEditor}
+            theme={themeExt}
+            extensions={extensions}
+            height="100%"
+            className="terax-code-editor h-full min-h-0 w-full flex-1 overflow-hidden"
+            basicSetup={{
+              lineNumbers: true,
+              highlightActiveLineGutter: true,
+              foldGutter: true,
+              bracketMatching: true,
+              closeBrackets: true,
+              autocompletion: true,
+              highlightActiveLine: true,
+              highlightSelectionMatches: true,
+              searchKeymap: true,
+            }}
+          />
+        </div>
+        <EditorMinimap ref={minimapRef} view={view} theme={themeExt} />
       </div>
     );
   }),
