@@ -91,6 +91,7 @@ import {
   useWorkspaceCwd,
 } from "@/modules/tabs";
 import { DEFAULT_SPACE_ID } from "@/modules/tabs/lib/useTabs";
+import { useSplitStore } from "@/modules/tabs/lib/splitStore";
 import {
   clearFocusedTerminal,
   disposeSession,
@@ -373,6 +374,76 @@ export default function App() {
   const isBlockTab = activeTerminalTab?.blocks === true;
   const isEditorTab = activeTab?.kind === "editor";
   const isGitHistoryTab = activeTab?.kind === "git-history";
+
+  const splitPairs = useSplitStore((s) => s.splits);
+  const activeSplitPair = activeTab ? splitPairs[activeTab.spaceId] : undefined;
+  const splitIds = useMemo(
+    () =>
+      activeSplitPair
+        ? new Set([activeSplitPair.primary, activeSplitPair.secondary])
+        : new Set<number>(),
+    [activeSplitPair],
+  );
+  const splitSecondary = useMemo(() => {
+    if (!activeTab) return null;
+    const pair = splitPairs[activeTab.spaceId];
+    if (!pair) return null;
+    const partnerId =
+      pair.primary === activeTab.id
+        ? pair.secondary
+        : pair.secondary === activeTab.id
+          ? pair.primary
+          : null;
+    if (partnerId === null) return null;
+    const partner = tabs.find((t) => t.id === partnerId);
+    return partner && !partner.cold ? partner : null;
+  }, [splitPairs, activeTab, tabs]);
+
+  const onSplitTab = useCallback(
+    (anchorId: number, partnerId: number) => {
+      const all = tabsRef.current;
+      const anchor = all.find((t) => t.id === anchorId);
+      if (!anchor) return;
+      useSplitStore.getState().setSplit(anchor.spaceId, anchorId, partnerId);
+      // Move the partner next to the anchor so the pair sits adjacent.
+      const spaceTabs = all.filter((t) => t.spaceId === anchor.spaceId);
+      const anchorIdx = spaceTabs.findIndex((t) => t.id === anchorId);
+      if (anchorIdx >= 0) reorderTabByGap(partnerId, anchorIdx + 1);
+      setActiveId(anchorId);
+    },
+    [reorderTabByGap, setActiveId],
+  );
+
+  const onUnsplitTab = useCallback((id: number) => {
+    const tab = tabsRef.current.find((t) => t.id === id);
+    if (tab) useSplitStore.getState().clearSplit(tab.spaceId);
+  }, []);
+
+  // Selecting a tab outside the split leaves split mode; picking a member keeps it.
+  const selectTab = useCallback(
+    (id: number) => {
+      const tab = tabsRef.current.find((t) => t.id === id);
+      if (tab) {
+        const pair = useSplitStore.getState().splits[tab.spaceId];
+        if (pair && pair.primary !== id && pair.secondary !== id) {
+          useSplitStore.getState().clearSplit(tab.spaceId);
+        }
+      }
+      setActiveId(id);
+    },
+    [setActiveId],
+  );
+
+  // Drop a split whose tabs are gone (closed) so no stale badge lingers.
+  useEffect(() => {
+    const store = useSplitStore.getState();
+    for (const [spaceId, pair] of Object.entries(store.splits)) {
+      const stillThere = (tid: number) => tabs.some((t) => t.id === tid);
+      if (!stillThere(pair.primary) || !stillThere(pair.secondary)) {
+        store.clearSplit(spaceId);
+      }
+    }
+  }, [tabs]);
 
   useEditorFileSync({ tabs, tabsRef, editorRefs });
   useThemeFileEditing({ tabsRef, openFileTab });
@@ -1464,7 +1535,7 @@ export default function App() {
             <Header
               tabs={spaceTabs}
               activeId={activeId}
-              onSelect={setActiveId}
+              onSelect={selectTab}
               onNew={openNewTab}
               onNewBlock={openNewBlockTab}
               onNewPrivate={openNewPrivateTab}
@@ -1478,6 +1549,9 @@ export default function App() {
               onPin={pinTab}
               onRename={handleRenameTab}
               onReorder={reorderTabByGap}
+              splitIds={splitIds}
+              onSplitTab={onSplitTab}
+              onUnsplitTab={onUnsplitTab}
               onToggleSidebar={toggleSidebar}
               onOpenCommandPalette={() => openCommandPalette("commands")}
               onActivateAgent={onActivateAgent}
@@ -1574,6 +1648,7 @@ export default function App() {
                         tabs={tabs}
                         activeId={activeId}
                         activeTab={activeTab}
+                        splitSecondary={splitSecondary}
                         registerTerminalHandle={registerTerminalHandle}
                         onSearchReady={handleSearchReady}
                         onCwd={handleTerminalCwd}

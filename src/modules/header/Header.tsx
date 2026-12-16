@@ -46,6 +46,10 @@ type Props = {
   onRename: (id: number, title: string) => void;
   /** Move a dragged tab to a new position (insertion gap index). */
   onReorder: (fromId: number, toGapIndex: number) => void;
+  /** Tab ids paired in a side-by-side split. */
+  splitIds?: ReadonlySet<number>;
+  onSplitTab?: (anchorId: number, partnerId: number) => void;
+  onUnsplitTab?: (id: number) => void;
   onOverrideLanguage?: (id: number, lang: string | null) => void;
   onToggleSidebar: () => void;
   onOpenCommandPalette: () => void;
@@ -76,6 +80,9 @@ export function Header({
   onPin,
   onRename,
   onReorder,
+  splitIds,
+  onSplitTab,
+  onUnsplitTab,
   onOverrideLanguage,
   onToggleSidebar,
   onOpenCommandPalette,
@@ -185,6 +192,9 @@ export function Header({
           onPin={onPin}
           onRename={onRename}
           onReorder={onReorder}
+          splitIds={splitIds}
+          onSplitTab={onSplitTab}
+          onUnsplitTab={onUnsplitTab}
           onOverrideLanguage={onOverrideLanguage}
           compact={compact}
         />

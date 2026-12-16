@@ -415,6 +415,23 @@ html *::-webkit-scrollbar {
   );
 }
 
+/* Split panes drop every scroll affordance: two half-width panes with their own
+ * bars read as noise, and the global kill above does not beat the editor rule. */
+.terax-split,
+.terax-split * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+.terax-split .terax-code-editor .cm-scroller {
+  margin-right: 0;
+  scrollbar-width: none !important;
+}
+.terax-split .terax-code-editor .cm-scroller::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
+
 /* Motion tokens. Reduced-motion zeroes the durations as a global snap. */
 :root {
   --dur-fast: 160ms;

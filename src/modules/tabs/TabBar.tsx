@@ -2,6 +2,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
@@ -42,6 +43,7 @@ import {
   GitCompareIcon,
   Globe02Icon,
   IncognitoIcon,
+  Layout2ColumnIcon,
   Message02Icon,
   PencilEdit02Icon,
   Tick02Icon,
@@ -58,6 +60,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { selectTabAgentStatus } from "./lib/tabAgentStatus";
 import { labelFor } from "./lib/tabLabel";
+import { isSplittableKind } from "./lib/splitStore";
 import { tabWheelPixels } from "./lib/tabWheel";
 import {
   canReplaceLastTab,
@@ -89,6 +92,10 @@ type Props = {
   onRename: (id: number, title: string) => void;
   /** Move a dragged tab to a new position (insertion gap index 0..tabs.length). */
   onReorder: (fromId: number, toGapIndex: number) => void;
+  /** Tab ids currently paired in a side-by-side split. */
+  splitIds?: ReadonlySet<number>;
+  onSplitTab?: (anchorId: number, partnerId: number) => void;
+  onUnsplitTab?: (id: number) => void;
   onOverrideLanguage?: (id: number, lang: string | null) => void;
   compact?: boolean;
 };
@@ -110,6 +117,9 @@ export function TabBar({
   onPin,
   onRename,
   onReorder,
+  splitIds,
+  onSplitTab,
+  onUnsplitTab,
   onOverrideLanguage,
   compact,
 }: Props) {
@@ -506,6 +516,15 @@ export function TabBar({
                         className="size-1.5 shrink-0 rounded-full bg-foreground/70"
                       />
                     ) : null}
+                    {splitIds?.has(t.id) ? (
+                      <HugeiconsIcon
+                        icon={Layout2ColumnIcon}
+                        size={11}
+                        strokeWidth={2}
+                        className="shrink-0 text-primary"
+                        aria-label="Split"
+                      />
+                    ) : null}
                   </span>
                   {canClose && (
                     <span
@@ -537,6 +556,16 @@ export function TabBar({
               );
 
               const hasTabsToRight = i < tabs.length - 1;
+
+              const splitPartners = isSplittableKind(t.kind)
+                ? tabs.filter(
+                    (p) =>
+                      p.id !== t.id &&
+                      p.spaceId === t.spaceId &&
+                      !p.cold &&
+                      isSplittableKind(p.kind),
+                  )
+                : [];
 
               const tabNode = (
                 <ContextMenu>
@@ -576,6 +605,52 @@ export function TabBar({
                         )}
                       </>
                     )}
+                    {isSplittableKind(t.kind) ? (
+                      <>
+                        {splitIds?.has(t.id) ? (
+                          <ContextMenuItem
+                            className="gap-2 rounded-xl px-2.5 py-1.5 text-[13px]"
+                            onSelect={() => onUnsplitTab?.(t.id)}
+                          >
+                            <HugeiconsIcon
+                              icon={Layout2ColumnIcon}
+                              size={13}
+                              strokeWidth={1.75}
+                            />
+                            <span className="flex-1">Unsplit</span>
+                          </ContextMenuItem>
+                        ) : null}
+                        {/* Inline list instead of a submenu: Radix submenus open
+                            on hover, so a click felt dead. */}
+                        <ContextMenuLabel className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium tracking-wide text-muted-foreground">
+                          Split with
+                        </ContextMenuLabel>
+                        {splitPartners.length === 0 ? (
+                          <ContextMenuItem
+                            disabled
+                            className="gap-2 rounded-xl px-2.5 py-1.5 text-[13px]"
+                          >
+                            <span className="flex-1 text-muted-foreground">
+                              No other tabs
+                            </span>
+                          </ContextMenuItem>
+                        ) : (
+                          splitPartners.map((p) => (
+                            <ContextMenuItem
+                              key={p.id}
+                              className="gap-2 rounded-xl px-2.5 py-1.5 text-[13px]"
+                              onSelect={() => onSplitTab?.(t.id, p.id)}
+                            >
+                              <TabIcon tab={p} />
+                              <span className="min-w-0 flex-1 truncate">
+                                {labelFor(p)}
+                              </span>
+                            </ContextMenuItem>
+                          ))
+                        )}
+                        <ContextMenuSeparator />
+                      </>
+                    ) : null}
                     <ContextMenuItem
                       className="gap-2 rounded-xl px-2.5 py-1.5 text-[13px]"
                       disabled={!hasTabsToRight}
