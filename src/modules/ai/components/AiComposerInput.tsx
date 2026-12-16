@@ -79,10 +79,6 @@ export function AiComposerInput() {
     return () => window.clearTimeout(t);
   }, [fileTrigger]);
 
-  useEffect(() => {
-    autoresize(c.textareaRef.current);
-  }, [c.value, c.textareaRef]);
-
   const updateTrigger = () => {
     const el = c.textareaRef.current;
     if (!el) {
@@ -259,8 +255,9 @@ export function AiComposerInput() {
               }}
               placeholder="Ask Terax anything   -   # for snippets and commands, @ for files"
               rows={1}
+              style={{ height: c.inputResize.height }}
               className={cn(
-                "max-h-40 flex-1 resize-none bg-transparent text-[13px] leading-relaxed outline-none",
+                "flex-1 resize-none overflow-y-auto bg-transparent text-[13px] leading-relaxed outline-none",
                 "placeholder:text-muted-foreground/60",
               )}
             />
@@ -303,10 +300,4 @@ export function AiComposerInput() {
       )}
     </>
   );
-}
-
-function autoresize(el: HTMLTextAreaElement | null) {
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
 }

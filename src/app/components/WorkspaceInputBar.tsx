@@ -190,14 +190,47 @@ export function WorkspaceInputBar({
       </div>
     );
 
+  const showAiResize = hasComposer && effectiveMode === "ai" && open;
+
   return (
-    <div
-      data-ai-input-bar
-      data-state={open ? "open" : "closed"}
-      className="terax-reveal"
-      aria-hidden={!open}
-    >
-      <div>{content}</div>
+    <div className="relative">
+      {showAiResize ? (
+        <button
+          type="button"
+          aria-label="Resize input"
+          title="Drag to resize · Arrow keys"
+          onPointerDown={c.inputResize.onHandlePointerDown}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              c.inputResize.resizeBy(24);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              c.inputResize.resizeBy(-24);
+            }
+          }}
+          className={cn(
+            "group/resize absolute -top-1.5 left-0 right-0 z-10 flex h-3 cursor-ns-resize items-center justify-center border-0 bg-transparent p-0 outline-none",
+            "focus-visible:ring-1 focus-visible:ring-ring",
+            c.inputResize.dragging && "bg-accent/30",
+          )}
+        >
+          <span
+            className={cn(
+              "h-[3px] w-10 rounded-full bg-border transition-colors group-hover/resize:bg-foreground/40",
+              c.inputResize.dragging && "bg-foreground/50",
+            )}
+          />
+        </button>
+      ) : null}
+      <div
+        data-ai-input-bar
+        data-state={open ? "open" : "closed"}
+        className="terax-reveal"
+        aria-hidden={!open}
+      >
+        <div>{content}</div>
+      </div>
     </div>
   );
 }

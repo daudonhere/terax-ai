@@ -86,8 +86,7 @@ type ContextChip =
 
 const SELECTION_RE =
   /<selection\s+source="(terminal|editor)">\n?([\s\S]*?)\n?<\/selection>/g;
-const FILE_RE =
-  /<file\s+name="([^"]+)"[^>]*>\n?([\s\S]*?)\n?<\/file>/g;
+const FILE_RE = /<file\s+name="([^"]+)"[^>]*>\n?([\s\S]*?)\n?<\/file>/g;
 const SNIPPET_RE = /<snippet\s+name="([^"]+)">\n?[\s\S]*?\n?<\/snippet>/g;
 
 function countLines(s: string): number {
@@ -194,7 +193,7 @@ export function AiChatView({
 }: Props) {
   const isBusy = status === "submitted" || status === "streaming";
   const lastMessage = messages[messages.length - 1];
-  const showSpinner = isBusy && lastMessage?.role === "user";
+  const showThinking = isBusy && !messageHasContent(lastMessage);
   const streamingMessageId =
     status === "streaming" && lastMessage?.role === "assistant"
       ? lastMessage.id
@@ -207,7 +206,8 @@ export function AiChatView({
     !isBusy && hitStepCap && lastMessage?.role === "assistant";
 
   const onApproval = useCallback(
-    (id: string, approved: boolean) => addToolApprovalResponse({ id, approved }),
+    (id: string, approved: boolean) =>
+      addToolApprovalResponse({ id, approved }),
     [addToolApprovalResponse],
   );
 
@@ -242,12 +242,7 @@ export function AiChatView({
             onDismiss={() => patchAgentMeta({ compactionNotice: null })}
           />
         )}
-        {showSpinner && (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Spinner />
-            <span className="truncate">{step ?? "Thinking…"}</span>
-          </div>
-        )}
+        {showThinking && <ThinkingBubble label={step ?? "Thinking…"} />}
         {showContinue && (
           <ContinueRow
             onContinue={() => {
@@ -354,18 +349,22 @@ const RenderedMessage = memo(function RenderedMessage({
     : undefined;
   // Index of the trailing text part — only that one is "live" mid-stream.
   // Earlier text parts (separated by tool calls) are already finalized.
+  // Non-renderable parts (e.g. `step-start`) are dropped so they do not add
+  // empty rows and uneven vertical spacing inside the bubble.
+  const parts = useMemo(
+    () => (message.parts as AnyPart[]).filter(isRenderablePart),
+    [message.parts],
+  );
   let lastTextIdx = -1;
-  for (let i = message.parts.length - 1; i >= 0; i -= 1) {
-    if (message.parts[i]?.type === "text") {
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    if (parts[i]?.type === "text") {
       lastTextIdx = i;
       break;
     }
   }
   // Hooks must run unconditionally (Rules of Hooks) even though user messages
   // render without groups; grouping is cheap so this stays out of the way.
-  const groups = useMemo(() => buildPartGroups(message.parts as AnyPart[]), [
-    message.parts,
-  ]);
+  const groups = useMemo(() => buildPartGroups(parts), [parts]);
 
   if (message.role === "user") {
     const rawText = message.parts
@@ -440,6 +439,18 @@ type Group =
 
 function partType(p: AnyPart): string {
   return (p as { type?: string }).type ?? "";
+}
+
+/** Parts `RenderedPart` can draw. Everything else (`step-start`, `file`,
+ *  `source-url`, …) would render an empty row and add a stray flex gap. */
+function isRenderablePart(p: AnyPart): boolean {
+  const t = partType(p);
+  return (
+    t === "text" ||
+    t === "reasoning" ||
+    t === "dynamic-tool" ||
+    t.startsWith("tool-")
+  );
 }
 
 function isReadFilePart(p: AnyPart): boolean {
@@ -562,9 +573,7 @@ const ReadGroup = memo(function ReadGroup({ parts }: { parts: AnyPart[] }) {
                 strokeWidth={1.75}
                 className="shrink-0 opacity-60"
               />
-              <span className="truncate text-foreground">
-                {basename(path)}
-              </span>
+              <span className="truncate text-foreground">{basename(path)}</span>
               <span className="truncate opacity-60">{path}</span>
             </li>
           ))}
@@ -622,12 +631,7 @@ const aiStreamdownComponents = {
 };
 
 function AiMessageResponse(props: Omit<MessageResponseProps, "components">) {
-  return (
-    <MessageResponse
-      {...props}
-      components={aiStreamdownComponents}
-    />
-  );
+  return <MessageResponse {...props} components={aiStreamdownComponents} />;
 }
 
 const RenderedPart = memo(function RenderedPart({
@@ -704,5 +708,52 @@ const RenderedTool = memo(function RenderedTool({
       errorText={"errorText" in part ? part.errorText : undefined}
       defaultOpen={toolName === "list_directory"}
     />
+  );
+});
+
+/** True once the assistant message has anything worth showing (text, reasoning
+ *  or a tool part). Until then the thinking bubble stands in for it. */
+function messageHasContent(message: UIMessage | undefined): boolean {
+  if (!message || message.role !== "assistant") return false;
+  return message.parts.some((p) => {
+    const type = (p as { type?: string }).type ?? "";
+    if (type === "text" || type === "reasoning") {
+      return ((p as { text?: string }).text ?? "").trim().length > 0;
+    }
+    return type === "dynamic-tool" || type.startsWith("tool-");
+  });
+}
+
+const ThinkingDots = memo(function ThinkingDots() {
+  return (
+    <span className="flex items-center gap-0.5">
+      {[0, 150, 300].map((delay) => (
+        <span
+          key={delay}
+          className="size-1 animate-pulse rounded-full bg-foreground/50"
+          style={{ animationDelay: `${delay}ms` }}
+        />
+      ))}
+    </span>
+  );
+});
+
+const ThinkingBubble = memo(function ThinkingBubble({
+  label,
+}: {
+  label: string;
+}) {
+  return (
+    <div className="group relative mr-auto max-w-[92%] animate-in fade-in-0 slide-in-from-bottom-1 items-start duration-200 ease-out">
+      <div className="flex items-center gap-2 rounded-2xl rounded-bl-md bg-secondary px-3 py-2 text-[12px] text-foreground">
+        <Spinner className="size-3.5" />
+        <span className="truncate">{label}</span>
+        <ThinkingDots />
+      </div>
+      <span
+        aria-hidden
+        className="pointer-events-none absolute bottom-1.5 -left-1.5 h-0 w-0 border-y-[7px] border-y-transparent border-r-[9px] border-r-[var(--secondary)]"
+      />
+    </div>
   );
 });
