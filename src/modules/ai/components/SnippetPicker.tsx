@@ -43,7 +43,7 @@ export function SnippetPickerContent({
         <div className="max-h-64 overflow-y-auto py-1">
           {commands.length > 0 && (
             <>
-              <SectionHeader label="Pre-built snippets" />
+              <SectionHeader label="Commands" />
               <ul>
                 {commands.map((it) => {
                   cursor += 1;
@@ -72,7 +72,7 @@ export function SnippetPickerContent({
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="flex items-center gap-1.5">
                             <span className="font-mono text-muted-foreground">
-                              #{c.name}
+                              /{c.name}
                             </span>
                             <span className="font-medium">{c.label}</span>
                           </span>
