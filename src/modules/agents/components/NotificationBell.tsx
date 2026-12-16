@@ -9,6 +9,7 @@ import {
   ArrowDown01Icon,
   ArrowUp01Icon,
   CheckmarkCircle02Icon,
+  Delete02Icon,
   Loading03Icon,
   Notification01Icon,
   Notification03Icon,
@@ -281,9 +282,15 @@ export function NotificationBell({ onActivate, onActivateLocal }: Props) {
               <button
                 type="button"
                 onClick={clearNotifications}
-                className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                title="Clear notifications"
+                aria-label="Clear notifications"
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-destructive"
               >
-                Clear
+                <HugeiconsIcon
+                  icon={Delete02Icon}
+                  size={13}
+                  strokeWidth={1.75}
+                />
               </button>
             ) : null}
           </div>
