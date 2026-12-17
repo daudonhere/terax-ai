@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type SettingsTab =
   | "general"
   | "editor"
+  | "languages"
   | "themes"
   | "shortcuts"
   | "models"

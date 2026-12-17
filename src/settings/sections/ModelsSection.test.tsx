@@ -70,6 +70,7 @@ vi.mock("./AboutSection", () => ({ AboutSection: () => null }));
 vi.mock("./AgentsSection", () => ({ AgentsSection: () => null }));
 vi.mock("./EditorSection", () => ({ EditorSection: () => null }));
 vi.mock("./GeneralSection", () => ({ GeneralSection: () => null }));
+vi.mock("./LanguageServersSection", () => ({ LanguageServersSection: () => null }));
 vi.mock("./ShortcutsSection", () => ({ ShortcutsSection: () => null }));
 vi.mock("./ThemesSection", () => ({ ThemesSection: () => null }));
 import { ModelsSection } from "./ModelsSection";

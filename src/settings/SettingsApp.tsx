@@ -10,6 +10,7 @@ import {
   InformationCircleIcon,
   KeyboardIcon,
   PaintBoardIcon,
+  ServerStack01Icon,
   Settings01Icon,
   SourceCodeIcon,
   UserMultiple02Icon,
@@ -21,6 +22,7 @@ import { AboutSection } from "./sections/AboutSection";
 import { AgentsSection } from "./sections/AgentsSection";
 import { EditorSection } from "./sections/EditorSection";
 import { GeneralSection } from "./sections/GeneralSection";
+import { LanguageServersSection } from "./sections/LanguageServersSection";
 import { ModelsSection } from "./sections/ModelsSection";
 import { ShortcutsSection } from "./sections/ShortcutsSection";
 import { ThemesSection } from "./sections/ThemesSection";
@@ -42,6 +44,12 @@ const TABS: {
     label: "Editor",
     icon: SourceCodeIcon,
     component: EditorSection,
+  },
+  {
+    id: "languages",
+    label: "Language servers",
+    icon: ServerStack01Icon,
+    component: LanguageServersSection,
   },
   {
     id: "themes",
@@ -73,6 +81,7 @@ const TABS: {
 const VALID_TABS: SettingsTab[] = [
   "general",
   "editor",
+  "languages",
   "themes",
   "shortcuts",
   "models",

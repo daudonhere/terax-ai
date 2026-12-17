@@ -37,7 +37,6 @@ import {
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
-import { LspServersGroup } from "../components/LspServersGroup";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
 
@@ -66,7 +65,7 @@ export function EditorSection() {
     <div className="flex flex-col gap-6">
       <SectionHeader
         title="Editor"
-        description="Editing behavior, saving, and language servers."
+        description="Editing behavior and saving."
       />
 
       <div className="flex flex-col gap-2">
@@ -164,8 +163,6 @@ export function EditorSection() {
           </>
         )}
       </div>
-
-      <LspServersGroup />
     </div>
   );
 }
